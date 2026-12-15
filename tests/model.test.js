@@ -22,6 +22,38 @@ test("defaultBarColors includes yellow clear", () => {
   assert.match(Model.defaultBarColors().clear, /^#[0-9A-Fa-f]{6}$/)
 })
 
+test("classifyTempBand uses fixed absolute thresholds", () => {
+  assert.equal(Model.classifyTempBand(8), "cold")
+  assert.equal(Model.classifyTempBand(12), "cool")
+  assert.equal(Model.classifyTempBand(20), "mild")
+  assert.equal(Model.classifyTempBand(24), "warm")
+  assert.equal(Model.classifyTempBand(31), "hot")
+  assert.equal(Model.classifyTempBand(null), null)
+})
+
+test("parseOpenMeteoHourlyChart adds temp bands and display range", () => {
+  var report = {
+    current: { temperature_2m: 22, weather_code: 0, is_day: 1 },
+    hourly: {
+      time: ["2026-12-10T10:00", "2026-12-10T11:00", "2026-12-10T12:00"],
+      weather_code: [0, 1, 61],
+      precipitation: [0, 0, 1.2],
+      snowfall: [0, 0, 0],
+      precipitation_probability: [0, 10, 60],
+      temperature_2m: [14, 19, 27]
+    }
+  }
+  var chart = Model.parseOpenMeteoHourlyChart(report, 72, "Test", "en")
+  assert.equal(chart.segments[0].tempBand, "cool")
+  assert.equal(chart.segments[1].tempBand, "mild")
+  assert.equal(chart.segments[2].tempBand, "warm")
+  assert.equal(chart.displayTempMin, 14)
+  assert.equal(chart.displayTempMax, 27)
+  assert.equal(chart.tempMinIndex, 0)
+  assert.equal(chart.tempMaxIndex, 2)
+  assert.equal(chart.stripVersion, Model.CHART_STRIP_VERSION)
+})
+
 test("resolveLocation manual vs auto", () => {
   var weather = { name: "Rio", latitude: -22.9, longitude: -43.2, country: "BR" }
   var geo = { name: "Detected", latitude: 1, longitude: 2, country: "US" }
@@ -85,7 +117,12 @@ test("parseMetNorwayHourlyChart builds segments", () => {
   assert.equal(chart.segments.length, 2)
   assert.equal(chart.segments[0].category, "partlyCloudy")
   assert.equal(chart.segments[1].category, "rain")
+  assert.equal(chart.segments[0].tempC, 20)
+  assert.equal(chart.segments[0].tempBand, "mild")
+  assert.equal(chart.segments[1].tempC, 21)
   assert.equal(chart.currentTempC, 20)
+  assert.equal(chart.displayTempMin, 20)
+  assert.equal(chart.displayTempMax, 21)
 })
 
 test("forecastHttpRequest uses MET Norway user agent", () => {

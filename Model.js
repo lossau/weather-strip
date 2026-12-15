@@ -10,6 +10,10 @@ var BAR_CATEGORIES = [
   "snow"
 ]
 
+// Fixed absolute °C bands for the temperature strip (same band → same color).
+var TEMP_BANDS = ["cold", "cool", "mild", "warm", "hot"]
+var CHART_STRIP_VERSION = 3
+
 function countryCode(value) {
   var code = String(value || "").replace(/^\s+|\s+$/g, "").toUpperCase()
   return /^[A-Z]{2}$/.test(code) ? code : ""
@@ -151,6 +155,89 @@ function mergeBarColors(overrides) {
       base[key] = o[key].replace(/^\s+|\s+$/g, "")
   }
   return base
+}
+
+function defaultTempColors() {
+  return {
+    cold: "#4A90D9",
+    cool: "#6BB5C9",
+    mild: "#8FBC6B",
+    warm: "#E8A838",
+    hot: "#D64541",
+    unknown: "#6B7280"
+  }
+}
+
+function mergeTempColors(overrides) {
+  var base = defaultTempColors()
+  var o = overrides || {}
+  for (var i = 0; i < TEMP_BANDS.length; i++) {
+    var key = TEMP_BANDS[i]
+    if (typeof o[key] === "string" && o[key].replace(/^\s+|\s+$/g, "") !== "")
+      base[key] = o[key].replace(/^\s+|\s+$/g, "")
+  }
+  if (typeof o.unknown === "string" && o.unknown.replace(/^\s+|\s+$/g, "") !== "")
+    base.unknown = o.unknown.replace(/^\s+|\s+$/g, "")
+  return base
+}
+
+function parseTempCelsius(value) {
+  if (value === undefined || value === null || String(value) === "") return null
+  var t = parseFloat(String(value))
+  if (isNaN(t)) return null
+  return Math.round(t)
+}
+
+function classifyTempBand(tempC) {
+  var t = parseTempCelsius(tempC)
+  if (t === null) return null
+  if (t < 12) return "cold"
+  if (t < 18) return "cool"
+  if (t < 24) return "mild"
+  if (t < 30) return "warm"
+  return "hot"
+}
+
+function temperatureDisplayRange(segments) {
+  var min = null
+  var max = null
+  for (var i = 0; i < (segments || []).length; i++) {
+    var t = parseTempCelsius(segments[i].tempC)
+    if (t === null) continue
+    if (min === null || t < min) min = t
+    if (max === null || t > max) max = t
+  }
+  var minIndex = -1
+  var maxIndex = -1
+  if (min !== null) {
+    for (var j = 0; j < (segments || []).length; j++) {
+      var tj = parseTempCelsius(segments[j].tempC)
+      if (tj === null) continue
+      if (tj === min && minIndex < 0) minIndex = j
+      if (tj === max) maxIndex = j
+    }
+  }
+  return {
+    displayTempMin: min,
+    displayTempMax: max,
+    tempMinIndex: minIndex,
+    tempMaxIndex: maxIndex
+  }
+}
+
+function finalizeHourlyChart(chart) {
+  if (!chart) return null
+  var range = temperatureDisplayRange(chart.segments)
+  chart.displayTempMin = range.displayTempMin
+  chart.displayTempMax = range.displayTempMax
+  chart.tempMinIndex = range.tempMinIndex
+  chart.tempMaxIndex = range.tempMaxIndex
+  chart.stripVersion = CHART_STRIP_VERSION
+  return chart
+}
+
+function hourlyChartStripCurrent(chart) {
+  return !!(chart && parseInt(String(chart.stripVersion), 10) === CHART_STRIP_VERSION)
 }
 
 function classifyBarCategory(weatherCode, precipitation, snowfall, precipProb) {
@@ -368,6 +455,7 @@ function parseOpenMeteoHourlyChart(report, forecastHours, locationName, localeNa
   var limit = Math.min(hourly.time.length, clampForecastHours(forecastHours, 72))
   var segments = []
   for (var i = 0; i < limit; i++) {
+    var tempC = parseTempCelsius(hourly.temperature_2m ? hourly.temperature_2m[i] : null)
     segments.push({
       time: hourly.time[i],
       category: classifyBarCategory(
@@ -375,20 +463,22 @@ function parseOpenMeteoHourlyChart(report, forecastHours, locationName, localeNa
         hourly.precipitation ? hourly.precipitation[i] : 0,
         hourly.snowfall ? hourly.snowfall[i] : 0,
         hourly.precipitation_probability ? hourly.precipitation_probability[i] : 0
-      )
+      ),
+      tempC: tempC,
+      tempBand: classifyTempBand(tempC)
     })
   }
 
   var current = report.current || {}
   var temp = current.temperature_2m
-  return {
+  return finalizeHourlyChart({
     locationName: String(locationName || ""),
     currentTempC: temp === undefined || temp === null ? null : Math.round(parseFloat(temp)),
     current: openMeteoCurrentCondition(report),
     segments: segments,
     dayMarkers: buildDayMarkers(segments),
     hourTicks: buildHourTicks(segments, 4)
-  }
+  })
 }
 
 function parseMetNorwayHourlyChart(report, forecastHours, locationName, localeName) {
@@ -403,10 +493,15 @@ function parseMetNorwayHourlyChart(report, forecastHours, locationName, localeNa
     var data = entry && entry.data ? entry.data : null
     var symbol = metnoSymbolFromData(data)
     var precip = metnoPrecipFromData(data)
+    var tempC = data && data.instant && data.instant.details
+      ? parseTempCelsius(data.instant.details.air_temperature)
+      : null
     segments.push({
       time: String(entry.time || ""),
       localHour: metnoLocalHour(entry.time),
-      category: metnoSymbolToCategory(symbol, precip)
+      category: metnoSymbolToCategory(symbol, precip),
+      tempC: tempC,
+      tempBand: classifyTempBand(tempC)
     })
   }
 
@@ -417,14 +512,14 @@ function parseMetNorwayHourlyChart(report, forecastHours, locationName, localeNa
     : null
   var firstSymbol = metnoSymbolFromData(firstData)
 
-  return {
+  return finalizeHourlyChart({
     locationName: String(locationName || ""),
     currentTempC: temp === undefined || temp === null ? null : Math.round(parseFloat(temp)),
     current: firstSymbol ? { metnoSymbol: firstSymbol } : null,
     segments: segments,
     dayMarkers: buildDayMarkersFromSegments(segments, function(seg) { return metnoTimeLocalKey(seg.time) }),
     hourTicks: buildHourTicksFromSegments(segments, 4, function(seg) { return seg.localHour })
-  }
+  })
 }
 
 function parseForecastChart(provider, report, forecastHours, locationName, localeName) {
@@ -594,8 +689,16 @@ if (typeof module !== "undefined") {
     serializePluginState: serializePluginState,
     clampForecastHours: clampForecastHours,
     BAR_CATEGORIES: BAR_CATEGORIES,
+    TEMP_BANDS: TEMP_BANDS,
     defaultBarColors: defaultBarColors,
     mergeBarColors: mergeBarColors,
+    defaultTempColors: defaultTempColors,
+    mergeTempColors: mergeTempColors,
+    parseTempCelsius: parseTempCelsius,
+    classifyTempBand: classifyTempBand,
+    temperatureDisplayRange: temperatureDisplayRange,
+    CHART_STRIP_VERSION: CHART_STRIP_VERSION,
+    hourlyChartStripCurrent: hourlyChartStripCurrent,
     classifyBarCategory: classifyBarCategory,
     DATA_PROVIDERS: DATA_PROVIDERS,
     normalizeDataProvider: normalizeDataProvider,

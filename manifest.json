@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "saulo.meteogram",
   "name": "Weather bar",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "author": "saulo",
   "license": "MIT",
-  "description": "Hourly weather strip (Open-Meteo or MET Norway) with colored sky and precip segments.",
+  "description": "Hourly weather strip with sky/precip and fixed-scale temperature bands.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "BarWidget.qml"

@@ -86,6 +86,7 @@ Panel {
   readonly property int iconRefreshMinutes: Math.max(5, parseInt(settingValue("iconRefreshMinutes", 20), 10) || 20)
   readonly property string dataProvider: Model.normalizeDataProvider(settingValue("dataProvider", "openMeteo"))
   readonly property var barColors: Model.mergeBarColors(pluginState.barColors)
+  readonly property var tempColors: Model.defaultTempColors()
 
   readonly property var locationState: Model.resolveLocation(
     locationMode,
@@ -103,7 +104,7 @@ Panel {
     stateFile.reload()
     forecastCacheFile.reload()
     refreshChart(false)
-    refreshIcon()
+    refreshBarIcon()
     view = "chart"
   }
 
@@ -254,7 +255,7 @@ Panel {
     settingsMessage = strings.t("settings.saved")
     showChart()
     refreshChart(true)
-    refreshIcon()
+    refreshBarIcon()
   }
 
   function placeSearchQuery() {
@@ -339,7 +340,7 @@ Panel {
     return ["curl", "-fsS", "--max-time", "12", "-A", req.userAgent, req.url]
   }
 
-  function refreshIcon() {
+  function refreshBarIcon() {
     if (!hasCoordinates) {
       if (locationMode === "auto" && Model.isAutoLocation(configuredWeatherState)) detectGeo()
       return
@@ -362,6 +363,7 @@ Panel {
     }
     var key = forecastCacheKeyNow()
     var haveMemoryCache = !force && hourlyChart && chartCacheKey === key
+      && Model.hourlyChartStripCurrent(hourlyChart)
     if (!haveMemoryCache) {
       hourlyChart = null
       chartLoading = true
@@ -391,7 +393,9 @@ Panel {
     printErrors: false
     onLoaded: {
       if (!root.opened || root.view !== "chart") return
-      if (root.hourlyChart && root.chartCacheKey === root.forecastCacheKeyNow()) return
+      if (root.hourlyChart && root.chartCacheKey === root.forecastCacheKeyNow()
+          && Model.hourlyChartStripCurrent(root.hourlyChart))
+        return
       root.applyDiskForecastCache(text())
     }
     onLoadFailed: function() {}
@@ -419,14 +423,14 @@ Panel {
     running: true
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.refreshIcon()
+    onTriggered: root.refreshBarIcon()
   }
 
   onLocationModeChanged: if (locationMode === "auto") detectGeo()
   onForecastHoursChanged: if (root.opened) refreshChart(false)
   onDataProviderChanged: if (root.opened) {
     refreshChart(false)
-    refreshIcon()
+    refreshBarIcon()
   }
 
   Process {
@@ -437,7 +441,7 @@ Panel {
       onStreamFinished: {
         root.detectedGeoState = Model.parseLocationFile(text)
         root.detectingGeo = false
-        root.refreshIcon()
+        root.refreshBarIcon()
         if (root.opened) root.refreshChart(false)
       }
     }
@@ -572,68 +576,17 @@ Panel {
           id: column
           x: panelFlick.edgeInset
           width: panelFlick.width - panelFlick.edgeInset * 2
-          spacing: Style.space(12)
+          spacing: Style.space(10)
 
-          Row {
+          Text {
             width: parent.width
-            spacing: Style.space(8)
-            layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
-
-            Item {
-              implicitWidth: refreshBtn.implicitWidth
-              implicitHeight: refreshBtn.implicitHeight
-
-              PanelActionButton {
-                id: refreshBtn
-                anchors.fill: parent
-                iconText: ""
-                tooltipText: strings.t("action.refresh")
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                enabled: !root.chartLoading
-                onClicked: root.refreshChart(true)
-              }
-
-              Text {
-                id: refreshIcon
-                textFormat: Text.PlainText
-                anchors.centerIn: parent
-                text: "󰑐"
-                color: refreshBtn.enabled
-                  ? root.contentForeground
-                  : Qt.darker(root.contentForeground, 2.0)
-                font.family: root.contentFontFamily
-                font.pixelSize: Style.font.icon
-
-                RotationAnimator on rotation {
-                  running: root.chartLoading && !Style.reduceMotion
-                  from: 0
-                  to: 360
-                  duration: Style.duration(800)
-                  loops: Animation.Infinite
-                  onRunningChanged: if (!running) refreshIcon.rotation = 0
-                }
-              }
-            }
-            PanelActionButton {
-              iconText: "󰒓"
-              tooltipText: strings.t("action.settings")
-              foreground: root.contentForeground
-              fontFamily: root.contentFontFamily
-              onClicked: root.showSettings()
-            }
-            Item { width: Style.space(8); height: 1 }
-
-            Text {
-              visible: root.view === "settings"
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: strings.t("settings.title")
-              color: root.contentForeground
-              font.family: root.contentFontFamily
-              font.pixelSize: Style.font.subtitle
-              font.bold: true
-            }
+            visible: root.view === "settings"
+            textFormat: Text.PlainText
+            text: strings.t("settings.title")
+            color: root.contentForeground
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
           }
 
           Loader {
@@ -659,9 +612,15 @@ Panel {
         visible: root.hourlyChart && !root.chartFailed
         chart: root.hourlyChart
         colors: root.barColors
+        tempColors: root.tempColors
         foreground: root.contentForeground
         accent: root.contentAccent
         fontFamily: root.contentFontFamily
+        chartLoading: root.chartLoading
+        refreshTooltip: strings.t("action.refresh")
+        settingsTooltip: strings.t("action.settings")
+        onRefreshClicked: root.refreshChart(true)
+        onSettingsClicked: root.showSettings()
       }
 
       Text {
