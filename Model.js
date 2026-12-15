@@ -12,7 +12,9 @@ var BAR_CATEGORIES = [
 
 // Fixed absolute °C bands for the temperature strip (same band → same color).
 var TEMP_BANDS = ["cold", "cool", "mild", "warm", "hot"]
-var CHART_STRIP_VERSION = 3
+var OPEN_METEO_FETCH_HOURS_MAX = 384
+var MET_NORWAY_FETCH_TAG = "full"
+var CHART_STRIP_VERSION = 4
 
 function countryCode(value) {
   var code = String(value || "").replace(/^\s+|\s+$/g, "").toUpperCase()
@@ -134,6 +136,16 @@ function clampForecastHours(value, fallback) {
   return Math.max(24, Math.min(168, n))
 }
 
+function fetchHoursForProvider(provider) {
+  if (normalizeDataProvider(provider) === "metNorway") return MET_NORWAY_FETCH_TAG
+  return OPEN_METEO_FETCH_HOURS_MAX
+}
+
+function fetchCacheKeySuffix(provider) {
+  var fetch = fetchHoursForProvider(provider)
+  return typeof fetch === "number" ? String(fetch) : String(fetch)
+}
+
 function defaultBarColors() {
   return {
     clear: "#E8C84A",
@@ -198,10 +210,22 @@ function classifyTempBand(tempC) {
   return "hot"
 }
 
-function temperatureDisplayRange(segments) {
+function temperatureDisplayRange(segments, startIndex, endIndex) {
+  var start = Math.max(0, parseInt(String(startIndex), 10) || 0)
+  var end = endIndex === undefined || endIndex === null
+    ? (segments || []).length - 1
+    : Math.min((segments || []).length - 1, parseInt(String(endIndex), 10) || 0)
+  if (!segments || !segments.length || end < start) {
+    return {
+      displayTempMin: null,
+      displayTempMax: null,
+      tempMinIndex: -1,
+      tempMaxIndex: -1
+    }
+  }
   var min = null
   var max = null
-  for (var i = 0; i < (segments || []).length; i++) {
+  for (var i = start; i <= end; i++) {
     var t = parseTempCelsius(segments[i].tempC)
     if (t === null) continue
     if (min === null || t < min) min = t
@@ -210,7 +234,7 @@ function temperatureDisplayRange(segments) {
   var minIndex = -1
   var maxIndex = -1
   if (min !== null) {
-    for (var j = 0; j < (segments || []).length; j++) {
+    for (var j = start; j <= end; j++) {
       var tj = parseTempCelsius(segments[j].tempC)
       if (tj === null) continue
       if (tj === min && minIndex < 0) minIndex = j
@@ -225,13 +249,31 @@ function temperatureDisplayRange(segments) {
   }
 }
 
+function localTodayKey() {
+  var d = new Date()
+  var y = d.getFullYear()
+  var m = d.getMonth() + 1
+  var day = d.getDate()
+  return y + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day
+}
+
+function segmentLocalDayKey(segment) {
+  var t = String(segment && segment.time ? segment.time : "")
+  if (/[zZ]$/.test(t) || /[+-]\d{2}:\d{2}$/.test(t))
+    return metnoTimeLocalKey(t)
+  return localDayKey(t)
+}
+
+function segmentIndexForLocalToday(segments) {
+  var today = localTodayKey()
+  for (var i = 0; i < (segments || []).length; i++) {
+    if (segmentLocalDayKey(segments[i]) === today) return i
+  }
+  return 0
+}
+
 function finalizeHourlyChart(chart) {
   if (!chart) return null
-  var range = temperatureDisplayRange(chart.segments)
-  chart.displayTempMin = range.displayTempMin
-  chart.displayTempMax = range.displayTempMax
-  chart.tempMinIndex = range.tempMinIndex
-  chart.tempMaxIndex = range.tempMaxIndex
   chart.stripVersion = CHART_STRIP_VERSION
   return chart
 }
@@ -283,7 +325,9 @@ function userAgentForProvider(provider) {
 }
 
 function openMeteoHourlyUrl(latitude, longitude, forecastHours, models) {
-  var hours = clampForecastHours(forecastHours, 72)
+  var hours = parseInt(String(forecastHours), 10)
+  if (isNaN(hours) || hours <= 0) hours = OPEN_METEO_FETCH_HOURS_MAX
+  hours = Math.min(OPEN_METEO_FETCH_HOURS_MAX, Math.max(1, hours))
   var url = "https://api.open-meteo.com/v1/forecast"
     + "?latitude=" + encodeURIComponent(String(latitude))
     + "&longitude=" + encodeURIComponent(String(longitude))
@@ -315,9 +359,10 @@ function forecastHttpRequest(provider, latitude, longitude, forecastHours) {
     return { provider: p, url: metNorwayForecastUrl(latitude, longitude), userAgent: ua }
   }
   var models = p === "openMeteoMetno" ? "metno_seamless" : ""
+  var fetchHours = OPEN_METEO_FETCH_HOURS_MAX
   return {
     provider: p,
-    url: openMeteoHourlyUrl(latitude, longitude, forecastHours, models),
+    url: openMeteoHourlyUrl(latitude, longitude, fetchHours, models),
     userAgent: ua
   }
 }
@@ -452,7 +497,7 @@ function parseOpenMeteoHourlyChart(report, forecastHours, locationName, localeNa
   var hourly = report && report.hourly ? report.hourly : null
   if (!hourly || !hourly.time || !hourly.time.length) return null
 
-  var limit = Math.min(hourly.time.length, clampForecastHours(forecastHours, 72))
+  var limit = hourly.time.length
   var segments = []
   for (var i = 0; i < limit; i++) {
     var tempC = parseTempCelsius(hourly.temperature_2m ? hourly.temperature_2m[i] : null)
@@ -486,7 +531,7 @@ function parseMetNorwayHourlyChart(report, forecastHours, locationName, localeNa
   var series = props && props.timeseries ? props.timeseries : null
   if (!series || !series.length) return null
 
-  var limit = Math.min(series.length, clampForecastHours(forecastHours, 72))
+  var limit = series.length
   var segments = []
   for (var i = 0; i < limit; i++) {
     var entry = series[i]
@@ -609,7 +654,7 @@ function iconForCode(code, night) {
   }
 }
 
-var FORECAST_CACHE_VERSION = 1
+var FORECAST_CACHE_VERSION = 2
 var DEFAULT_FORECAST_CACHE_TTL_MS = 30 * 60 * 1000
 
 function roundCoord(value) {
@@ -622,7 +667,7 @@ function forecastCacheKey(provider, latitude, longitude, forecastHours) {
   return normalizeDataProvider(provider) + "|"
     + roundCoord(latitude) + "|"
     + roundCoord(longitude) + "|"
-    + String(clampForecastHours(forecastHours, 72))
+    + fetchCacheKeySuffix(provider)
 }
 
 function forecastCacheDir(home) {
@@ -641,7 +686,7 @@ function buildForecastCacheEnvelope(provider, latitude, longitude, forecastHours
     provider: normalizeDataProvider(provider),
     latitude: parseFloat(roundCoord(latitude)),
     longitude: parseFloat(roundCoord(longitude)),
-    forecastHours: clampForecastHours(forecastHours, 72),
+    forecastHours: fetchHoursForProvider(provider),
     placeName: String(placeName || ""),
     report: report
   }
@@ -688,6 +733,11 @@ if (typeof module !== "undefined") {
     parsePluginState: parsePluginState,
     serializePluginState: serializePluginState,
     clampForecastHours: clampForecastHours,
+    OPEN_METEO_FETCH_HOURS_MAX: OPEN_METEO_FETCH_HOURS_MAX,
+    fetchHoursForProvider: fetchHoursForProvider,
+    segmentLocalDayKey: segmentLocalDayKey,
+    segmentIndexForLocalToday: segmentIndexForLocalToday,
+    localTodayKey: localTodayKey,
     BAR_CATEGORIES: BAR_CATEGORIES,
     TEMP_BANDS: TEMP_BANDS,
     defaultBarColors: defaultBarColors,

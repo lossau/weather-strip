@@ -31,7 +31,7 @@ test("classifyTempBand uses fixed absolute thresholds", () => {
   assert.equal(Model.classifyTempBand(null), null)
 })
 
-test("parseOpenMeteoHourlyChart adds temp bands and display range", () => {
+test("parseOpenMeteoHourlyChart adds temp bands for full hourly series", () => {
   var report = {
     current: { temperature_2m: 22, weather_code: 0, is_day: 1 },
     hourly: {
@@ -44,14 +44,36 @@ test("parseOpenMeteoHourlyChart adds temp bands and display range", () => {
     }
   }
   var chart = Model.parseOpenMeteoHourlyChart(report, 72, "Test", "en")
+  assert.equal(chart.segments.length, 3)
   assert.equal(chart.segments[0].tempBand, "cool")
   assert.equal(chart.segments[1].tempBand, "mild")
   assert.equal(chart.segments[2].tempBand, "warm")
-  assert.equal(chart.displayTempMin, 14)
-  assert.equal(chart.displayTempMax, 27)
-  assert.equal(chart.tempMinIndex, 0)
-  assert.equal(chart.tempMaxIndex, 2)
+  var range = Model.temperatureDisplayRange(chart.segments, 0, 2)
+  assert.equal(range.displayTempMin, 14)
+  assert.equal(range.displayTempMax, 27)
+  assert.equal(range.tempMinIndex, 0)
+  assert.equal(range.tempMaxIndex, 2)
   assert.equal(chart.stripVersion, Model.CHART_STRIP_VERSION)
+})
+
+test("temperatureDisplayRange respects viewport indices", () => {
+  var segments = [
+    { tempC: 10 },
+    { tempC: 22 },
+    { tempC: 30 }
+  ]
+  var range = Model.temperatureDisplayRange(segments, 1, 2)
+  assert.equal(range.displayTempMin, 22)
+  assert.equal(range.displayTempMax, 30)
+  assert.equal(range.tempMinIndex, 1)
+  assert.equal(range.tempMaxIndex, 2)
+})
+
+test("forecastCacheKey uses fetch max not visible hours", () => {
+  var key = Model.forecastCacheKey("openMeteo", -21.429, -45.947, 72)
+  assert.match(key, /\|384$/)
+  var metKey = Model.forecastCacheKey("metNorway", -21, -46, 48)
+  assert.match(metKey, /\|full$/)
 })
 
 test("resolveLocation manual vs auto", () => {
@@ -121,14 +143,17 @@ test("parseMetNorwayHourlyChart builds segments", () => {
   assert.equal(chart.segments[0].tempBand, "mild")
   assert.equal(chart.segments[1].tempC, 21)
   assert.equal(chart.currentTempC, 20)
-  assert.equal(chart.displayTempMin, 20)
-  assert.equal(chart.displayTempMax, 21)
 })
 
 test("forecastHttpRequest uses MET Norway user agent", () => {
   var req = Model.forecastHttpRequest("metNorway", -21, -46, 72)
   assert.match(req.url, /api\.met\.no/)
   assert.match(req.userAgent, /saulo\.meteogram/)
+})
+
+test("openMeteo forecastHttpRequest asks for max hours", () => {
+  var req = Model.forecastHttpRequest("openMeteo", -21, -46, 72)
+  assert.match(req.url, /forecast_hours=384/)
 })
 
 test("forecast cache key and envelope round-trip", () => {

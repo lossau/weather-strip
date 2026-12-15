@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "saulo.meteogram",
   "name": "Weather bar",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "author": "saulo",
   "license": "MIT",
   "description": "Hourly weather strip with sky/precip and fixed-scale temperature bands.",
@@ -39,7 +39,7 @@
         "max": 168,
         "step": 1,
         "defaultValue": 72,
-        "description": "Time range for the weather bar (24–168 hours)."
+        "description": "Hours shown in the panel viewport (scroll for the full forecast)."
       },
       {
         "key": "locationMode",

@@ -13,7 +13,7 @@
   "settings.providerOpenMeteo": "Open-Meteo",
   "settings.providerOpenMeteoMetno": "Open-Meteo — MET Norway model",
   "settings.providerMetNorway": "MET Norway (api.met.no)",
-  "settings.hours": "Forecast hours",
+  "settings.hours": "Visible hours on the bar",
   "settings.locationAuto": "Same as Omarchy weather",
   "settings.locationManual": "Manual place",
   "settings.placeName": "City",

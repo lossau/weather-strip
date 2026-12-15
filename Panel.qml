@@ -52,6 +52,8 @@ Panel {
 
   property string draftPlace: ""
   property int draftHours: 72
+  property int chartScrollToken: 0
+  readonly property var visibleHourPresets: [24, 48, 72, 120, 168]
   property string draftLocationMode: "auto"
   property string draftDataProvider: "openMeteo"
   property bool settingsDropdownOpen: false
@@ -106,6 +108,7 @@ Panel {
     refreshChart(false)
     refreshBarIcon()
     view = "chart"
+    chartScrollToken++
   }
 
   function forecastCacheKeyNow() {
@@ -114,7 +117,7 @@ Panel {
       dataProvider,
       locationState.latitude,
       locationState.longitude,
-      forecastHours
+      Model.fetchHoursForProvider(dataProvider)
     )
   }
 
@@ -123,7 +126,7 @@ Panel {
     var chart = Model.parseForecastChart(
       dataProvider,
       report,
-      forecastHours,
+      Model.fetchHoursForProvider(dataProvider),
       place,
       Commons.I18n.formatLocale
     )
@@ -153,7 +156,7 @@ Panel {
       dataProvider,
       locationState.latitude,
       locationState.longitude,
-      forecastHours,
+      Model.fetchHoursForProvider(dataProvider),
       locationState.name || "",
       report
     )
@@ -173,7 +176,7 @@ Panel {
           dataProvider,
           locationState.latitude,
           locationState.longitude,
-          forecastHours))
+          Model.fetchHoursForProvider(dataProvider)))
       return false
     applyForecastReport(envelope.report, true)
     return true
@@ -196,6 +199,7 @@ Panel {
   function showChart() {
     view = "chart"
     settingsDropdownOpen = false
+    chartScrollToken++
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
@@ -372,7 +376,10 @@ Panel {
       chartLoading = true
     }
     chartNetworkPending = true
-    hourlyProc.command = forecastCurlCommand(locationState.latitude, locationState.longitude, forecastHours)
+    hourlyProc.command = forecastCurlCommand(
+      locationState.latitude,
+      locationState.longitude,
+      Model.fetchHoursForProvider(dataProvider))
     hourlyProc.running = true
   }
 
@@ -616,6 +623,8 @@ Panel {
         foreground: root.contentForeground
         accent: root.contentAccent
         fontFamily: root.contentFontFamily
+        visibleHours: root.forecastHours
+        scrollToTodayToken: root.chartScrollToken
         chartLoading: root.chartLoading
         refreshTooltip: strings.t("action.refresh")
         settingsTooltip: strings.t("action.settings")
@@ -685,6 +694,20 @@ Panel {
         accent: root.contentAccent
         fontFamily: root.contentFontFamily
         onModified: function(v) { root.draftHours = v }
+      }
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+        Repeater {
+          model: root.visibleHourPresets
+          delegate: Button {
+            required property int modelData
+            text: String(modelData / 24) + "d"
+            selected: root.draftHours === modelData
+            onClicked: root.draftHours = modelData
+          }
+        }
       }
 
       Row {

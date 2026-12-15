@@ -18,7 +18,7 @@ BarWidget {
   }
 
   function refreshIcon() {
-    if (panelLoader.item && panelLoader.item.refreshIcon) panelLoader.item.refreshIcon()
+    if (panelLoader.item && panelLoader.item.refreshBarIcon) panelLoader.item.refreshBarIcon()
   }
 
   function togglePanel() {
