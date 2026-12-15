@@ -1,0 +1,632 @@
+// Open-Meteo weather bar for saulo.meteogram (no meteograms.com dependency).
+
+var BAR_CATEGORIES = [
+  "clear",
+  "partlyCloudy",
+  "cloudy",
+  "scatteredRain",
+  "rain",
+  "scatteredSnow",
+  "snow"
+]
+
+function countryCode(value) {
+  var code = String(value || "").replace(/^\s+|\s+$/g, "").toUpperCase()
+  return /^[A-Z]{2}$/.test(code) ? code : ""
+}
+
+function parseLocationFile(raw) {
+  var unset = { name: "", latitude: null, longitude: null, country: "" }
+  try {
+    var data = JSON.parse(String(raw || ""))
+    if (!data || typeof data !== "object") return unset
+    var latitude = parseFloat(data.latitude)
+    var longitude = parseFloat(data.longitude)
+    var hasCoordinates = Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    return {
+      name: typeof data.name === "string" ? data.name.replace(/^\s+|\s+$/g, "") : "",
+      latitude: hasCoordinates ? latitude : null,
+      longitude: hasCoordinates ? longitude : null,
+      country: countryCode(data.country)
+    }
+  } catch (e) {
+    return unset
+  }
+}
+
+function isAutoLocation(state) {
+  var s = state || {}
+  return String(s.name || "") === "" && (s.latitude === null || s.latitude === undefined)
+}
+
+function effectiveLocation(configured, detected) {
+  return isAutoLocation(configured) && detected ? detected : configured
+}
+
+function resolveLocation(locationMode, weatherConfigured, geoDetected, manualState) {
+  if (String(locationMode || "auto") === "manual") {
+    var manual = manualState || { name: "", latitude: null, longitude: null, country: "" }
+    var lat = parseFloat(String(manual.latitude))
+    var lon = parseFloat(String(manual.longitude))
+    if (!isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return manual
+    return { name: String(manual.name || ""), latitude: null, longitude: null, country: countryCode(manual.country) }
+  }
+  return effectiveLocation(weatherConfigured, geoDetected)
+}
+
+function locationHasCoordinates(state) {
+  var lat = parseFloat(String(state && state.latitude))
+  var lon = parseFloat(String(state && state.longitude))
+  return !isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+}
+
+function parseGeocodingResults(raw) {
+  try {
+    var data = JSON.parse(String(raw || "{}"))
+    var results = data.results
+    if (!results || !results.length) return []
+    var out = []
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i]
+      if (!r || !r.name || r.latitude === undefined || r.longitude === undefined) continue
+      var region = [r.admin1, r.country].filter(function(part) { return !!part }).join(", ")
+      out.push({
+        name: String(r.name),
+        description: region,
+        latitude: r.latitude,
+        longitude: r.longitude,
+        country: countryCode(r.country_code)
+      })
+    }
+    return out
+  } catch (e) {
+    return []
+  }
+}
+
+function locationCommit(text, suggestions, selectedIndex) {
+  var name = String(text || "").replace(/^\s+|\s+$/g, "")
+  if (name === "") return { name: "", latitude: null, longitude: null, country: "" }
+  var choices = suggestions || []
+  var index = Math.max(0, Math.min(parseInt(selectedIndex, 10) || 0, choices.length - 1))
+  var suggestion = choices[index]
+  if (suggestion) return suggestion
+  return { name: name, latitude: null, longitude: null, country: "" }
+}
+
+function parsePluginState(raw) {
+  var defaults = {
+    manualLocation: { name: "", latitude: null, longitude: null, country: "" },
+    barColors: null
+  }
+  try {
+    var data = JSON.parse(String(raw || "{}"))
+    if (!data || typeof data !== "object") return defaults
+    return {
+      manualLocation: parseLocationFile(JSON.stringify(data.manualLocation || {})),
+      barColors: data.barColors && typeof data.barColors === "object" ? data.barColors : null
+    }
+  } catch (e) {
+    return defaults
+  }
+}
+
+function serializePluginState(state) {
+  var s = state || {}
+  return JSON.stringify({
+    manualLocation: {
+      name: String((s.manualLocation && s.manualLocation.name) || ""),
+      latitude: s.manualLocation && s.manualLocation.latitude !== undefined ? s.manualLocation.latitude : null,
+      longitude: s.manualLocation && s.manualLocation.longitude !== undefined ? s.manualLocation.longitude : null,
+      country: countryCode(s.manualLocation && s.manualLocation.country)
+    },
+    barColors: s.barColors && typeof s.barColors === "object" ? s.barColors : null
+  })
+}
+
+function clampForecastHours(value, fallback) {
+  var n = parseInt(String(value), 10)
+  if (isNaN(n)) n = parseInt(String(fallback || 72), 10) || 72
+  return Math.max(24, Math.min(168, n))
+}
+
+function defaultBarColors() {
+  return {
+    clear: "#E8C84A",
+    partlyCloudy: "#E6E6E6",
+    cloudy: "#9E9E9E",
+    scatteredRain: "#7EC8E3",
+    rain: "#2E86C1",
+    scatteredSnow: "#D7BDE2",
+    snow: "#8E44AD"
+  }
+}
+
+function mergeBarColors(overrides) {
+  var base = defaultBarColors()
+  var o = overrides || {}
+  for (var i = 0; i < BAR_CATEGORIES.length; i++) {
+    var key = BAR_CATEGORIES[i]
+    if (typeof o[key] === "string" && o[key].replace(/^\s+|\s+$/g, "") !== "")
+      base[key] = o[key].replace(/^\s+|\s+$/g, "")
+  }
+  return base
+}
+
+function classifyBarCategory(weatherCode, precipitation, snowfall, precipProb) {
+  var code = parseInt(String(weatherCode || "0"), 10)
+  var precip = parseFloat(String(precipitation))
+  var snow = parseFloat(String(snowfall))
+  var prob = parseFloat(String(precipProb))
+  if (isNaN(precip)) precip = 0
+  if (isNaN(snow)) snow = 0
+  if (isNaN(prob)) prob = 0
+
+  if (snow > 0.05 || code === 71 || code === 73 || code === 75 || code === 77 || code === 85 || code === 86) {
+    if (snow >= 1 || code === 75 || code === 86 || code === 85) return "snow"
+    return "scatteredSnow"
+  }
+
+  if (precip >= 2.5 || code === 65 || code === 67 || code === 82 || code === 95 || code === 96 || code === 99)
+    return "rain"
+  if (precip >= 0.15 || prob >= 55
+      || code === 51 || code === 53 || code === 55 || code === 56 || code === 57
+      || code === 61 || code === 63 || code === 66 || code === 80 || code === 81)
+    return "scatteredRain"
+
+  if (code === 0) return "clear"
+  if (code === 1 || code === 2) return "partlyCloudy"
+  return "cloudy"
+}
+
+var DATA_PROVIDERS = ["openMeteo", "openMeteoMetno", "metNorway"]
+
+var OPEN_METEO_USER_AGENT = "omarchy-shell (+https://github.com/omacom/omarchy)"
+var MET_NORWAY_USER_AGENT = "saulo.meteogram/2.1 (+https://github.com/omacom/omarchy)"
+
+function normalizeDataProvider(value) {
+  var raw = String(value || "").replace(/^\s+|\s+$/g, "")
+  if (raw === "metNorway" || raw === "met-norway" || raw === "metno" || raw === "yr") return "metNorway"
+  if (raw === "openMeteoMetno" || raw === "open-meteo-metno" || raw === "metno_seamless") return "openMeteoMetno"
+  return "openMeteo"
+}
+
+function userAgentForProvider(provider) {
+  return normalizeDataProvider(provider) === "metNorway" ? MET_NORWAY_USER_AGENT : OPEN_METEO_USER_AGENT
+}
+
+function openMeteoHourlyUrl(latitude, longitude, forecastHours, models) {
+  var hours = clampForecastHours(forecastHours, 72)
+  var url = "https://api.open-meteo.com/v1/forecast"
+    + "?latitude=" + encodeURIComponent(String(latitude))
+    + "&longitude=" + encodeURIComponent(String(longitude))
+    + "&current=temperature_2m,weather_code,is_day"
+    + "&hourly=weather_code,precipitation,snowfall,temperature_2m,precipitation_probability"
+    + "&forecast_hours=" + encodeURIComponent(String(hours))
+    + "&timezone=auto"
+  if (models && String(models).replace(/^\s+|\s+$/g, "") !== "")
+    url += "&models=" + encodeURIComponent(String(models))
+  return url
+}
+
+function openMeteoForecastUrl(latitude, longitude, provider) {
+  var p = normalizeDataProvider(provider)
+  var models = p === "openMeteoMetno" ? "metno_seamless" : ""
+  return openMeteoHourlyUrl(latitude, longitude, 1, models)
+}
+
+function metNorwayForecastUrl(latitude, longitude) {
+  return "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+    + "?lat=" + encodeURIComponent(String(latitude))
+    + "&lon=" + encodeURIComponent(String(longitude))
+}
+
+function forecastHttpRequest(provider, latitude, longitude, forecastHours) {
+  var p = normalizeDataProvider(provider)
+  var ua = userAgentForProvider(p)
+  if (p === "metNorway") {
+    return { provider: p, url: metNorwayForecastUrl(latitude, longitude), userAgent: ua }
+  }
+  var models = p === "openMeteoMetno" ? "metno_seamless" : ""
+  return {
+    provider: p,
+    url: openMeteoHourlyUrl(latitude, longitude, forecastHours, models),
+    userAgent: ua
+  }
+}
+
+function metnoSymbolToCategory(symbolCode, precipMm) {
+  var s = String(symbolCode || "").toLowerCase()
+  var precip = parseFloat(String(precipMm))
+  if (isNaN(precip)) precip = 0
+
+  if (s.indexOf("thunder") >= 0) return precip >= 2.5 ? "rain" : "scatteredRain"
+  if (s.indexOf("heavysnow") >= 0) return "snow"
+  if (s.indexOf("snow") >= 0) return precip >= 1 || s.indexOf("heavy") >= 0 ? "snow" : "scatteredSnow"
+  if (s.indexOf("sleet") >= 0 || s.indexOf("freezing") >= 0) return "scatteredRain"
+  if (s.indexOf("heavyrain") >= 0) return "rain"
+  if (s.indexOf("rain") >= 0) return precip >= 2.5 ? "rain" : "scatteredRain"
+  if (s.indexOf("clearsky") >= 0) return "clear"
+  if (s.indexOf("fair") >= 0 || s.indexOf("partlycloudy") >= 0) return "partlyCloudy"
+  if (s.indexOf("cloudy") >= 0 || s.indexOf("fog") >= 0) return "cloudy"
+  if (precip >= 2.5) return "rain"
+  if (precip >= 0.15) return "scatteredRain"
+  return "cloudy"
+}
+
+function metnoSymbolFromData(data) {
+  if (!data || typeof data !== "object") return ""
+  if (data.next_1_hours && data.next_1_hours.summary && data.next_1_hours.summary.symbol_code)
+    return String(data.next_1_hours.summary.symbol_code)
+  if (data.next_6_hours && data.next_6_hours.summary && data.next_6_hours.summary.symbol_code)
+    return String(data.next_6_hours.summary.symbol_code)
+  if (data.next_12_hours && data.next_12_hours.summary && data.next_12_hours.summary.symbol_code)
+    return String(data.next_12_hours.summary.symbol_code)
+  return ""
+}
+
+function metnoPrecipFromData(data) {
+  if (!data || typeof data !== "object") return 0
+  if (data.next_1_hours && data.next_1_hours.details && data.next_1_hours.details.precipitation_amount != null)
+    return parseFloat(data.next_1_hours.details.precipitation_amount)
+  return 0
+}
+
+function metnoTimeLocalKey(isoUtc) {
+  var d = new Date(String(isoUtc || ""))
+  if (isNaN(d.getTime())) return String(isoUtc || "").slice(0, 10)
+  var y = d.getFullYear()
+  var m = d.getMonth() + 1
+  var day = d.getDate()
+  return y + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day
+}
+
+function metnoLocalHour(isoUtc) {
+  var d = new Date(String(isoUtc || ""))
+  if (isNaN(d.getTime())) return null
+  return d.getHours()
+}
+
+function buildDayMarkersFromSegments(segments, dayKeyFn) {
+  var markers = []
+  var lastDay = ""
+  var keyFn = dayKeyFn || function(seg) { return localDayKey(seg.time) }
+  for (var i = 0; i < (segments || []).length; i++) {
+    var day = keyFn(segments[i])
+    if (day && day !== lastDay) {
+      markers.push({ index: i, day: day })
+      lastDay = day
+    }
+  }
+  return markers
+}
+
+function buildHourTicksFromSegments(segments, stepHours, hourFn) {
+  var step = Math.max(1, parseInt(String(stepHours), 10) || 4)
+  var ticks = []
+  for (var i = 0; i < (segments || []).length; i++) {
+    var hour = hourFn ? hourFn(segments[i]) : parseInt(String(segments[i].time || "").slice(11, 13), 10)
+    if (hour === null || hour === undefined || isNaN(hour)) continue
+    if (hour % step === 0) ticks.push({ index: i, hour: hour })
+  }
+  return ticks
+}
+
+function geocodeUrl(query, language) {
+  var lang = String(language || "en").split(/[-._]/)[0] || "en"
+  return "https://geocoding-api.open-meteo.com/v1/search?name="
+    + encodeURIComponent(String(query || ""))
+    + "&count=5&language=" + encodeURIComponent(lang)
+    + "&format=json"
+}
+
+function localDayKey(isoString) {
+  return String(isoString || "").slice(0, 10)
+}
+
+function buildDayMarkers(segments) {
+  var markers = []
+  var lastDay = ""
+  for (var i = 0; i < (segments || []).length; i++) {
+    var day = localDayKey(segments[i].time)
+    if (day && day !== lastDay) {
+      markers.push({ index: i, day: day })
+      lastDay = day
+    }
+  }
+  return markers
+}
+
+function buildHourTicks(segments, stepHours) {
+  var step = Math.max(1, parseInt(String(stepHours), 10) || 4)
+  var ticks = []
+  for (var i = 0; i < (segments || []).length; i++) {
+    var t = String(segments[i].time || "")
+    var hour = parseInt(t.slice(11, 13), 10)
+    if (isNaN(hour)) continue
+    if (hour % step === 0) ticks.push({ index: i, hour: hour })
+  }
+  return ticks
+}
+
+function formatDayShort(dayIso, localeName) {
+  var d = new Date(String(dayIso || "") + "T12:00:00")
+  if (isNaN(d.getTime())) return ""
+  try {
+    if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+      return new Intl.DateTimeFormat(String(localeName || "en").replace("_", "-"), { weekday: "short" }).format(d)
+    }
+  } catch (e) {}
+  var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  return names[d.getDay()]
+}
+
+function parseOpenMeteoHourlyChart(report, forecastHours, locationName, localeName) {
+  var hourly = report && report.hourly ? report.hourly : null
+  if (!hourly || !hourly.time || !hourly.time.length) return null
+
+  var limit = Math.min(hourly.time.length, clampForecastHours(forecastHours, 72))
+  var segments = []
+  for (var i = 0; i < limit; i++) {
+    segments.push({
+      time: hourly.time[i],
+      category: classifyBarCategory(
+        hourly.weather_code ? hourly.weather_code[i] : 0,
+        hourly.precipitation ? hourly.precipitation[i] : 0,
+        hourly.snowfall ? hourly.snowfall[i] : 0,
+        hourly.precipitation_probability ? hourly.precipitation_probability[i] : 0
+      )
+    })
+  }
+
+  var current = report.current || {}
+  var temp = current.temperature_2m
+  return {
+    locationName: String(locationName || ""),
+    currentTempC: temp === undefined || temp === null ? null : Math.round(parseFloat(temp)),
+    current: openMeteoCurrentCondition(report),
+    segments: segments,
+    dayMarkers: buildDayMarkers(segments),
+    hourTicks: buildHourTicks(segments, 4)
+  }
+}
+
+function parseMetNorwayHourlyChart(report, forecastHours, locationName, localeName) {
+  var props = report && report.properties ? report.properties : null
+  var series = props && props.timeseries ? props.timeseries : null
+  if (!series || !series.length) return null
+
+  var limit = Math.min(series.length, clampForecastHours(forecastHours, 72))
+  var segments = []
+  for (var i = 0; i < limit; i++) {
+    var entry = series[i]
+    var data = entry && entry.data ? entry.data : null
+    var symbol = metnoSymbolFromData(data)
+    var precip = metnoPrecipFromData(data)
+    segments.push({
+      time: String(entry.time || ""),
+      localHour: metnoLocalHour(entry.time),
+      category: metnoSymbolToCategory(symbol, precip)
+    })
+  }
+
+  var first = series[0]
+  var firstData = first && first.data ? first.data : null
+  var temp = firstData && firstData.instant && firstData.instant.details
+    ? firstData.instant.details.air_temperature
+    : null
+  var firstSymbol = metnoSymbolFromData(firstData)
+
+  return {
+    locationName: String(locationName || ""),
+    currentTempC: temp === undefined || temp === null ? null : Math.round(parseFloat(temp)),
+    current: firstSymbol ? { metnoSymbol: firstSymbol } : null,
+    segments: segments,
+    dayMarkers: buildDayMarkersFromSegments(segments, function(seg) { return metnoTimeLocalKey(seg.time) }),
+    hourTicks: buildHourTicksFromSegments(segments, 4, function(seg) { return seg.localHour })
+  }
+}
+
+function parseForecastChart(provider, report, forecastHours, locationName, localeName) {
+  if (normalizeDataProvider(provider) === "metNorway")
+    return parseMetNorwayHourlyChart(report, forecastHours, locationName, localeName)
+  return parseOpenMeteoHourlyChart(report, forecastHours, locationName, localeName)
+}
+
+function openMeteoCurrentCondition(report) {
+  var current = report && report.current ? report.current : null
+  if (!current || current.temperature_2m === undefined || current.temperature_2m === null) return null
+  return {
+    openMeteoWeatherCode: current.weather_code,
+    isDay: current.is_day
+  }
+}
+
+function metNorwayCurrentCondition(report) {
+  var props = report && report.properties ? report.properties : null
+  var series = props && props.timeseries ? props.timeseries : null
+  if (!series || !series.length) return null
+  var data = series[0].data
+  var symbol = metnoSymbolFromData(data)
+  if (!symbol) return null
+  return { metnoSymbol: symbol }
+}
+
+function currentConditionFromReport(provider, report) {
+  if (normalizeDataProvider(provider) === "metNorway") return metNorwayCurrentCondition(report)
+  return openMeteoCurrentCondition(report)
+}
+
+function iconForMetnoSymbol(symbolCode) {
+  var s = String(symbolCode || "").toLowerCase()
+  var night = s.indexOf("_night") >= 0 || s.indexOf("_polartwilight") >= 0
+  var cat = metnoSymbolToCategory(symbolCode, 0)
+  if (cat === "clear") return iconForCode(113, night)
+  if (cat === "partlyCloudy") return iconForCode(116, night)
+  if (cat === "scatteredRain") return iconForCode(266, night)
+  if (cat === "rain") return iconForCode(308, night)
+  if (cat === "scatteredSnow") return iconForCode(326, night)
+  if (cat === "snow") return iconForCode(338, night)
+  if (s.indexOf("thunder") >= 0) return iconForCode(389, night)
+  return iconForCode(119, night)
+}
+
+function currentIcon(current, fallback) {
+  if (!current) return fallback || ""
+  if (current.metnoSymbol) return iconForMetnoSymbol(current.metnoSymbol)
+  if (current.openMeteoWeatherCode !== undefined && current.openMeteoWeatherCode !== null)
+    return iconForOpenMeteoCode(current.openMeteoWeatherCode, Number(current.isDay) === 0)
+  return fallback || ""
+}
+
+function providerNeedsAttribution(provider) {
+  return normalizeDataProvider(provider) === "metNorway"
+}
+
+function iconForOpenMeteoCode(code, night) {
+  var c = parseInt(String(code || "0"), 10)
+  if (c === 0) return iconForCode(113, night)
+  if (c === 1 || c === 2) return iconForCode(116, night)
+  if (c === 3) return iconForCode(119, night)
+  if (c === 45 || c === 48) return iconForCode(143, night)
+  if (c === 51 || c === 53 || c === 55 || c === 56 || c === 57 || c === 61) return iconForCode(266, night)
+  if (c === 63 || c === 65 || c === 66 || c === 67 || c === 80 || c === 81 || c === 82) return iconForCode(308, night)
+  if (c === 71 || c === 73 || c === 75 || c === 77 || c === 85 || c === 86) return iconForCode(338, night)
+  if (c === 95 || c === 96 || c === 99) return iconForCode(389, night)
+  return iconForCode(119, night)
+}
+
+function iconForCode(code, night) {
+  var c = parseInt(String(code || "0"), 10)
+  switch (c) {
+    case 113: return night ? "\uE32B" : "\uE30D"
+    case 116: return night ? "\uE32E" : "\uE302"
+    case 119: case 122: return "\uE33D"
+    case 143: case 248: case 260: return night ? "\ue346" : "\ue313"
+    case 176: case 263: case 353: return night ? "\uE333" : "\uE308"
+    case 179: case 227: case 230: case 323: case 326: case 368: return night ? "\uE327" : "\uE30A"
+    case 182: case 185: case 281: case 284: case 311: case 314:
+    case 317: case 320: case 350: case 362: case 365: case 374: case 377: return "\uE3AD"
+    case 200: case 386: case 389: case 392: case 395: return "\uE31D"
+    case 266: case 293: case 296: case 299: case 302: case 305: case 308: case 356: case 359: return "\uE318"
+    case 329: case 332: case 335: case 338: case 371: return "\uE31A"
+    default: return "\uE33D"
+  }
+}
+
+var FORECAST_CACHE_VERSION = 1
+var DEFAULT_FORECAST_CACHE_TTL_MS = 30 * 60 * 1000
+
+function roundCoord(value) {
+  var n = parseFloat(String(value))
+  if (isNaN(n)) return "0"
+  return String(Math.round(n * 1000) / 1000)
+}
+
+function forecastCacheKey(provider, latitude, longitude, forecastHours) {
+  return normalizeDataProvider(provider) + "|"
+    + roundCoord(latitude) + "|"
+    + roundCoord(longitude) + "|"
+    + String(clampForecastHours(forecastHours, 72))
+}
+
+function forecastCacheDir(home) {
+  return String(home || "") + "/.cache/omarchy/saulo.meteogram"
+}
+
+function forecastCacheFilePath(home) {
+  return forecastCacheDir(home) + "/forecast.json"
+}
+
+function buildForecastCacheEnvelope(provider, latitude, longitude, forecastHours, placeName, report, fetchedAt) {
+  return {
+    version: FORECAST_CACHE_VERSION,
+    key: forecastCacheKey(provider, latitude, longitude, forecastHours),
+    fetchedAt: fetchedAt || Date.now(),
+    provider: normalizeDataProvider(provider),
+    latitude: parseFloat(roundCoord(latitude)),
+    longitude: parseFloat(roundCoord(longitude)),
+    forecastHours: clampForecastHours(forecastHours, 72),
+    placeName: String(placeName || ""),
+    report: report
+  }
+}
+
+function parseForecastCacheEnvelope(raw) {
+  try {
+    var data = JSON.parse(String(raw || ""))
+    if (!data || typeof data !== "object") return null
+    if (parseInt(String(data.version), 10) !== FORECAST_CACHE_VERSION) return null
+    if (!data.key || !data.report) return null
+    return data
+  } catch (e) {
+    return null
+  }
+}
+
+function serializeForecastCacheEnvelope(envelope) {
+  return JSON.stringify(envelope)
+}
+
+function forecastCacheMatches(envelope, provider, latitude, longitude, forecastHours) {
+  if (!envelope) return false
+  return envelope.key === forecastCacheKey(provider, latitude, longitude, forecastHours)
+}
+
+function forecastCacheExpired(envelope, ttlMs) {
+  var ttl = ttlMs || DEFAULT_FORECAST_CACHE_TTL_MS
+  var at = parseInt(String(envelope && envelope.fetchedAt), 10)
+  if (isNaN(at)) return true
+  return Date.now() - at > ttl
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    countryCode: countryCode,
+    parseLocationFile: parseLocationFile,
+    isAutoLocation: isAutoLocation,
+    effectiveLocation: effectiveLocation,
+    resolveLocation: resolveLocation,
+    locationHasCoordinates: locationHasCoordinates,
+    parseGeocodingResults: parseGeocodingResults,
+    locationCommit: locationCommit,
+    parsePluginState: parsePluginState,
+    serializePluginState: serializePluginState,
+    clampForecastHours: clampForecastHours,
+    BAR_CATEGORIES: BAR_CATEGORIES,
+    defaultBarColors: defaultBarColors,
+    mergeBarColors: mergeBarColors,
+    classifyBarCategory: classifyBarCategory,
+    DATA_PROVIDERS: DATA_PROVIDERS,
+    normalizeDataProvider: normalizeDataProvider,
+    userAgentForProvider: userAgentForProvider,
+    forecastHttpRequest: forecastHttpRequest,
+    openMeteoHourlyUrl: openMeteoHourlyUrl,
+    openMeteoForecastUrl: openMeteoForecastUrl,
+    metNorwayForecastUrl: metNorwayForecastUrl,
+    metnoSymbolToCategory: metnoSymbolToCategory,
+    geocodeUrl: geocodeUrl,
+    parseOpenMeteoHourlyChart: parseOpenMeteoHourlyChart,
+    parseMetNorwayHourlyChart: parseMetNorwayHourlyChart,
+    parseForecastChart: parseForecastChart,
+    parseHourlyChart: parseOpenMeteoHourlyChart,
+    currentConditionFromReport: currentConditionFromReport,
+    providerNeedsAttribution: providerNeedsAttribution,
+    buildDayMarkers: buildDayMarkers,
+    buildHourTicks: buildHourTicks,
+    formatDayShort: formatDayShort,
+    openMeteoCurrentCondition: openMeteoCurrentCondition,
+    currentIcon: currentIcon,
+    iconForOpenMeteoCode: iconForOpenMeteoCode,
+    FORECAST_CACHE_VERSION: FORECAST_CACHE_VERSION,
+    DEFAULT_FORECAST_CACHE_TTL_MS: DEFAULT_FORECAST_CACHE_TTL_MS,
+    forecastCacheKey: forecastCacheKey,
+    forecastCacheDir: forecastCacheDir,
+    forecastCacheFilePath: forecastCacheFilePath,
+    buildForecastCacheEnvelope: buildForecastCacheEnvelope,
+    parseForecastCacheEnvelope: parseForecastCacheEnvelope,
+    serializeForecastCacheEnvelope: serializeForecastCacheEnvelope,
+    forecastCacheMatches: forecastCacheMatches,
+    forecastCacheExpired: forecastCacheExpired
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "saulo.meteogram",
+  "name": "Weather bar",
+  "version": "2.3.0",
+  "author": "saulo",
+  "license": "MIT",
+  "description": "Hourly weather strip (Open-Meteo or MET Norway) with colored sky and precip segments.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Weather bar",
+    "description": "Forecast strip with selectable data provider.",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "forecastHours": 72,
+      "locationMode": "auto",
+      "iconRefreshMinutes": 20,
+      "dataProvider": "openMeteo"
+    },
+    "schema": [
+      {
+        "key": "dataProvider",
+        "type": "enum",
+        "label": "Data provider",
+        "options": ["openMeteo", "openMeteoMetno", "metNorway"],
+        "defaultValue": "openMeteo",
+        "description": "Open-Meteo (default), Open-Meteo with MET Norway model, or api.met.no Locationforecast."
+      },
+      {
+        "key": "forecastHours",
+        "type": "integer",
+        "label": "Forecast hours",
+        "min": 24,
+        "max": 168,
+        "step": 1,
+        "defaultValue": 72,
+        "description": "Time range for the weather bar (24–168 hours)."
+      },
+      {
+        "key": "locationMode",
+        "type": "enum",
+        "label": "Location",
+        "options": ["auto", "manual"],
+        "defaultValue": "auto",
+        "description": "Auto uses Omarchy weather location; manual uses the place set in the panel settings."
+      },
+      {
+        "key": "iconRefreshMinutes",
+        "type": "integer",
+        "label": "Bar icon refresh (minutes)",
+        "min": 5,
+        "max": 120,
+        "step": 5,
+        "defaultValue": 20,
+        "description": "How often the bar weather icon refreshes."
+      }
+    ]
+  }
+}

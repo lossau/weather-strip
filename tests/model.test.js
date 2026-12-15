@@ -1,0 +1,106 @@
+const test = require("node:test")
+const assert = require("node:assert")
+const Model = require("../Model.js")
+
+test("clampForecastHours bounds input", () => {
+  assert.equal(Model.clampForecastHours(72, 48), 72)
+  assert.equal(Model.clampForecastHours(12, 72), 24)
+  assert.equal(Model.clampForecastHours(999, 72), 168)
+  assert.equal(Model.clampForecastHours("bad", 80), 80)
+})
+
+test("classifyBarCategory maps clear and rain", () => {
+  assert.equal(Model.classifyBarCategory(0, 0, 0, 0), "clear")
+  assert.equal(Model.classifyBarCategory(1, 0, 0, 0), "partlyCloudy")
+  assert.equal(Model.classifyBarCategory(3, 0, 0, 0), "cloudy")
+  assert.equal(Model.classifyBarCategory(61, 0.5, 0, 40), "scatteredRain")
+  assert.equal(Model.classifyBarCategory(65, 3, 0, 80), "rain")
+  assert.equal(Model.classifyBarCategory(71, 0, 0.2, 0), "scatteredSnow")
+})
+
+test("defaultBarColors includes yellow clear", () => {
+  assert.match(Model.defaultBarColors().clear, /^#[0-9A-Fa-f]{6}$/)
+})
+
+test("resolveLocation manual vs auto", () => {
+  var weather = { name: "Rio", latitude: -22.9, longitude: -43.2, country: "BR" }
+  var geo = { name: "Detected", latitude: 1, longitude: 2, country: "US" }
+  var manual = { name: "Alfenas", latitude: -21.4, longitude: -45.9, country: "BR" }
+  assert.equal(Model.resolveLocation("manual", weather, geo, manual).name, "Alfenas")
+  assert.equal(Model.resolveLocation("auto", weather, geo, manual).name, "Rio")
+  assert.equal(Model.resolveLocation("auto", { name: "", latitude: null, longitude: null, country: "" }, geo, manual).name, "Detected")
+})
+
+test("parsePluginState ignores legacy api fields", () => {
+  var raw = JSON.stringify({
+    apiToken: "secret",
+    customOptions: { foo: 1 },
+    manualLocation: { name: "Test", latitude: 1, longitude: 2, country: "BR" }
+  })
+  var state = Model.parsePluginState(raw)
+  assert.equal(state.manualLocation.name, "Test")
+  assert.equal(state.barColors, null)
+})
+
+test("normalizeDataProvider accepts aliases", () => {
+  assert.equal(Model.normalizeDataProvider("openMeteo"), "openMeteo")
+  assert.equal(Model.normalizeDataProvider("metno_seamless"), "openMeteoMetno")
+  assert.equal(Model.normalizeDataProvider("yr"), "metNorway")
+})
+
+test("metnoSymbolToCategory maps rain and clear", () => {
+  assert.equal(Model.metnoSymbolToCategory("clearsky_day", 0), "clear")
+  assert.equal(Model.metnoSymbolToCategory("heavyrain", 1), "rain")
+  assert.equal(Model.metnoSymbolToCategory("lightrainshowers_day", 0.2), "scatteredRain")
+})
+
+test("parseMetNorwayHourlyChart builds segments", () => {
+  var report = {
+    properties: {
+      timeseries: [
+        {
+          time: "2026-12-10T12:00:00Z",
+          data: {
+            instant: { details: { air_temperature: 20 } },
+            next_1_hours: {
+              summary: { symbol_code: "partlycloudy_day" },
+              details: { precipitation_amount: 0 }
+            }
+          }
+        },
+        {
+          time: "2026-12-10T13:00:00Z",
+          data: {
+            instant: { details: { air_temperature: 21 } },
+            next_1_hours: {
+              summary: { symbol_code: "rain" },
+              details: { precipitation_amount: 2.8 }
+            }
+          }
+        }
+      ]
+    }
+  }
+  var chart = Model.parseMetNorwayHourlyChart(report, 72, "Oslo", "en")
+  assert.equal(chart.segments.length, 2)
+  assert.equal(chart.segments[0].category, "partlyCloudy")
+  assert.equal(chart.segments[1].category, "rain")
+  assert.equal(chart.currentTempC, 20)
+})
+
+test("forecastHttpRequest uses MET Norway user agent", () => {
+  var req = Model.forecastHttpRequest("metNorway", -21, -46, 72)
+  assert.match(req.url, /api\.met\.no/)
+  assert.match(req.userAgent, /saulo\.meteogram/)
+})
+
+test("forecast cache key and envelope round-trip", () => {
+  var key = Model.forecastCacheKey("openMeteo", -21.429, -45.947, 72)
+  assert.match(key, /^openMeteo\|/)
+  var env = Model.buildForecastCacheEnvelope("openMeteo", -21.429, -45.947, 72, "Alfenas", { hourly: { time: ["t"] } })
+  assert.equal(env.key, key)
+  assert.equal(env.placeName, "Alfenas")
+  var parsed = Model.parseForecastCacheEnvelope(Model.serializeForecastCacheEnvelope(env))
+  assert.equal(parsed.key, key)
+  assert.ok(Model.forecastCacheMatches(parsed, "openMeteo", -21.429, -45.947, 72))
+})
