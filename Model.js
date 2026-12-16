@@ -339,6 +339,30 @@ function mergeTempColors(overrides) {
   return base
 }
 
+var TEMPERATURE_UNITS = ["metric", "imperial"]
+
+function normalizeTemperatureUnit(value) {
+  var u = String(value || "metric").replace(/^\s+|\s+$/g, "").toLowerCase()
+  return u === "imperial" ? "imperial" : "metric"
+}
+
+function celsiusToFahrenheit(tempC) {
+  var t = parseFloat(String(tempC))
+  if (isNaN(t)) return null
+  return Math.round(t * 9 / 5 + 32)
+}
+
+function displayTemperature(tempC, unit) {
+  var c = parseTempCelsius(tempC)
+  if (c === null) return null
+  if (normalizeTemperatureUnit(unit) === "imperial") return celsiusToFahrenheit(c)
+  return c
+}
+
+function temperatureUnitSymbol(unit) {
+  return normalizeTemperatureUnit(unit) === "imperial" ? "°F" : "°C"
+}
+
 function parseTempCelsius(value) {
   if (value === undefined || value === null || String(value) === "") return null
   var t = parseFloat(String(value))
@@ -916,6 +940,11 @@ if (typeof module !== "undefined") {
     mergeBarColors: mergeBarColors,
     defaultTempColors: defaultTempColors,
     mergeTempColors: mergeTempColors,
+    TEMPERATURE_UNITS: TEMPERATURE_UNITS,
+    normalizeTemperatureUnit: normalizeTemperatureUnit,
+    celsiusToFahrenheit: celsiusToFahrenheit,
+    displayTemperature: displayTemperature,
+    temperatureUnitSymbol: temperatureUnitSymbol,
     parseTempCelsius: parseTempCelsius,
     classifyTempBand: classifyTempBand,
     temperatureDisplayRange: temperatureDisplayRange,

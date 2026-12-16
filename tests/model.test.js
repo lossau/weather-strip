@@ -18,6 +18,17 @@ test("classifyBarCategory maps clear and rain", () => {
   assert.equal(Model.classifyBarCategory(71, 0, 0.2, 0), "scatteredSnow")
 })
 
+test("temperature unit helpers convert and normalize", () => {
+  assert.equal(Model.normalizeTemperatureUnit("imperial"), "imperial")
+  assert.equal(Model.normalizeTemperatureUnit("metric"), "metric")
+  assert.equal(Model.normalizeTemperatureUnit("bad"), "metric")
+  assert.equal(Model.displayTemperature(0, "metric"), 0)
+  assert.equal(Model.displayTemperature(0, "imperial"), 32)
+  assert.equal(Model.displayTemperature(20, "imperial"), 68)
+  assert.equal(Model.temperatureUnitSymbol("imperial"), "°F")
+  assert.equal(Model.temperatureUnitSymbol("metric"), "°C")
+})
+
 test("defaultBarColors includes yellow clear", () => {
   assert.match(Model.defaultBarColors().clear, /^#[0-9A-Fa-f]{6}$/)
 })

@@ -23,6 +23,7 @@ Item {
   property string helpTooltip: ""
   property string settingsTooltip: ""
   property int visibleHours: 72
+  property string temperatureUnit: "metric"
   property int scrollToTodayToken: 0
 
   signal refreshClicked()
@@ -72,14 +73,25 @@ Item {
     return tempColors[key] || tempColors.unknown || "#6B7280"
   }
 
+  function colorForTempSegment(tempBand, tempC) {
+    if (tempBand === null || tempBand === undefined || tempC === null || tempC === undefined)
+      return "transparent"
+    return colorForTemp(tempBand)
+  }
+
+  function formatTemperatureLabel(tempC) {
+    if (tempC === null || tempC === undefined) return ""
+    var value = Model.displayTemperature(tempC, root.temperatureUnit)
+    if (value === null) return ""
+    return Commons.I18n.formatNumber(value) + Model.temperatureUnitSymbol(root.temperatureUnit)
+  }
+
   function formatTempMinLabel() {
-    if (viewportTempMin === null || viewportTempMin === undefined) return ""
-    return Commons.I18n.formatNumber(viewportTempMin) + "°"
+    return formatTemperatureLabel(viewportTempMin)
   }
 
   function formatTempMaxLabel() {
-    if (viewportTempMax === null || viewportTempMax === undefined) return ""
-    return Commons.I18n.formatNumber(viewportTempMax) + "°"
+    return formatTemperatureLabel(viewportTempMax)
   }
 
   function formatHourLabel(hour) {
@@ -172,56 +184,168 @@ Item {
     if (scrollToTodayToken > 0) Qt.callLater(scrollToToday)
   }
 
+  component TempViewportBadge: Item {
+    id: badge
+    property int segmentIndex: -1
+    property string label: ""
+    property bool isMaximum: false
+    property bool showArrow: true
+    property real trackWidth: 0
+
+    readonly property color arrowColor: isMaximum ? "#E8955A" : "#5EC8E8"
+    readonly property real hPad: Style.space(4)
+    readonly property real vPad: Style.space(2)
+
+    visible: label !== "" && segmentIndex >= 0 && trackWidth > 0
+    height: pillRow.implicitHeight + vPad * 2
+    width: pillRow.implicitWidth + hPad * 2
+    z: 2
+    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+    x: root.segmentLabelX(segmentIndex, trackWidth, width)
+
+    Rectangle {
+      anchors.fill: parent
+      radius: Style.space(3)
+      color: Qt.rgba(0.07, 0.09, 0.09, 0.42)
+      border.width: 1
+      border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.22)
+    }
+
+    Row {
+      id: pillRow
+      anchors.centerIn: parent
+      spacing: Style.space(3)
+      layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+
+      Text {
+        visible: badge.showArrow
+        textFormat: Text.PlainText
+        text: isMaximum ? "▲" : "▼"
+        color: badge.arrowColor
+        font.family: root.fontFamily
+        font.pixelSize: Math.max(8, Style.font.caption - 1)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: label
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+    }
+  }
+
   Item {
     id: headerRow
     width: parent.width
-    height: Math.max(Style.font.body, Style.font.subtitle, refreshBtn.implicitHeight)
+    height: Math.max(headerMain.heroFontSize, Style.font.bodySmall, refreshBtn.implicitHeight)
       + Style.space(4)
 
     readonly property real inset: Style.space(4)
     readonly property real headerGap: Style.space(8)
 
-    Row {
-      id: currentWeatherRow
-      spacing: Style.space(4)
-      layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+    Item {
+      id: headerMain
       anchors.left: parent.left
       anchors.leftMargin: headerRow.inset
-      anchors.verticalCenter: parent.verticalCenter
-
-      Text {
-        visible: chart && chart.currentTempC !== null && chart.currentTempC !== undefined
-        textFormat: Text.PlainText
-        anchors.verticalCenter: parent.verticalCenter
-        text: "🌡️ " + Commons.I18n.formatNumber(chart ? chart.currentTempC : "") + "°C"
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.body
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        anchors.verticalCenter: parent.verticalCenter
-        text: root.barIcon
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.subtitle
-      }
-    }
-
-    Text {
-      id: placeLabel
-      anchors.left: currentWeatherRow.right
-      anchors.leftMargin: headerRow.headerGap
       anchors.right: actionsRow.left
       anchors.rightMargin: headerRow.headerGap
       anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: "📍 " + (chart && chart.locationName ? chart.locationName : "")
-      color: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.body
-      elide: Text.ElideRight
+      height: parent.height
+
+      readonly property real heroFontSize: Style.font.heading
+      readonly property real headerLineHeight: Math.round(heroFontSize * 1.15)
+      readonly property color placeMuted: Qt.darker(root.foreground, 1.4)
+      readonly property bool showPlace: chart && chart.locationName && String(chart.locationName) !== ""
+
+      Row {
+        id: headerLeading
+        spacing: Style.space(6)
+        height: headerMain.headerLineHeight
+        layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+
+        Item {
+          width: conditionIcon.implicitWidth
+          height: headerLeading.height
+
+          Text {
+            id: conditionIcon
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.barIcon
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: headerMain.heroFontSize
+          }
+        }
+
+        Item {
+          visible: chart && chart.currentTempC !== null && chart.currentTempC !== undefined
+          width: visible ? currentTempLabel.implicitWidth : 0
+          height: headerLeading.height
+
+          Text {
+            id: currentTempLabel
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.formatTemperatureLabel(chart ? chart.currentTempC : null)
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: headerMain.heroFontSize
+            font.bold: true
+          }
+        }
+
+        Item {
+          width: Style.space(10)
+          height: headerLeading.height
+          visible: headerMain.showPlace
+        }
+
+        Item {
+          id: placeRowSlot
+          visible: headerMain.showPlace
+          height: headerLeading.height
+          implicitWidth: placeRow.implicitWidth
+
+          Row {
+            id: placeRow
+            spacing: Style.space(4)
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+              id: placePin
+              textFormat: Text.PlainText
+              text: "\uF041" // nf-fa-map_marker (Omarchy weather panel)
+              color: headerMain.placeMuted
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              id: placeName
+              width: Math.max(
+                0,
+                headerMain.width
+                  - placeRowSlot.x
+                  - placePin.implicitWidth
+                  - placeRow.spacing
+              )
+              textFormat: Text.PlainText
+              text: chart && chart.locationName ? String(chart.locationName) : ""
+              color: headerMain.placeMuted
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.weight: Font.Normal
+              elide: Text.ElideRight
+            }
+          }
+        }
+      }
     }
 
     Row {
@@ -438,50 +562,38 @@ Item {
                   x: root.segmentX(index)
                   height: parent.height
                   width: root.hourWidth
-                  color: root.colorForTemp(modelData.tempBand)
+                  color: root.colorForTempSegment(modelData.tempBand, modelData.tempC)
                 }
               }
 
-              Text {
-                readonly property int segmentIndex: root.viewportTempMinIndex
+              TempViewportBadge {
+                segmentIndex: root.viewportTempMinIndex
+                trackWidth: parent.width
+                label: root.formatTempMinLabel()
+                isMaximum: false
+                showArrow: true
                 visible: viewportTempMin !== null && viewportTempMax !== null
-                  && viewportTempMin !== viewportTempMax && segmentIndex >= 0
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-                x: root.segmentLabelX(segmentIndex, parent.width, width)
-                text: root.formatTempMinLabel()
-                color: "#000000"
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
+                  && viewportTempMin !== viewportTempMax
               }
 
-              Text {
-                readonly property int segmentIndex: root.viewportTempMaxIndex
+              TempViewportBadge {
+                segmentIndex: root.viewportTempMaxIndex
+                trackWidth: parent.width
+                label: root.formatTempMaxLabel()
+                isMaximum: true
+                showArrow: true
                 visible: viewportTempMin !== null && viewportTempMax !== null
-                  && viewportTempMin !== viewportTempMax && segmentIndex >= 0
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-                x: root.segmentLabelX(segmentIndex, parent.width, width)
-                text: root.formatTempMaxLabel()
-                color: "#000000"
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
+                  && viewportTempMin !== viewportTempMax
               }
 
-              Text {
-                readonly property int segmentIndex: root.viewportTempMinIndex
+              TempViewportBadge {
+                segmentIndex: root.viewportTempMinIndex
+                trackWidth: parent.width
+                label: root.formatTempMaxLabel()
+                isMaximum: false
+                showArrow: false
                 visible: viewportTempMin !== null && viewportTempMax !== null
-                  && viewportTempMin === viewportTempMax && segmentIndex >= 0
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-                x: root.segmentLabelX(segmentIndex, parent.width, width)
-                text: root.formatTempMaxLabel()
-                color: "#000000"
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
+                  && viewportTempMin === viewportTempMax
               }
             }
           }

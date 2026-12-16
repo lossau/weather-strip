@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "lossau.weather-strip",
   "name": "Weather Strip",
-  "version": "1.0.0",
+  "version": "1.1.4",
   "author": "lossau",
   "license": "MIT",
   "description": "Hourly weather strip with sky/precip and fixed-scale temperature bands.",
@@ -19,7 +19,8 @@
     "defaults": {
       "forecastHours": 72,
       "iconRefreshMinutes": 20,
-      "dataProvider": "openMeteo"
+      "dataProvider": "openMeteo",
+      "temperatureUnit": "metric"
     },
     "schema": [
       {
@@ -39,6 +40,14 @@
         "step": 1,
         "defaultValue": 72,
         "description": "Days shown in the panel viewport (1d=24h; scroll for the full forecast)."
+      },
+      {
+        "key": "temperatureUnit",
+        "type": "enum",
+        "label": "Temperature units",
+        "options": ["metric", "imperial"],
+        "defaultValue": "metric",
+        "description": "Display Celsius (metric) or Fahrenheit (imperial). Color bands stay on a fixed °C scale."
       },
       {
         "key": "iconRefreshMinutes",

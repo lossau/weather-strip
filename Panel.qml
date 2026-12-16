@@ -54,6 +54,7 @@ Panel {
   property int chartScrollToken: 0
   readonly property var visibleHourPresets: [24, 48, 72, 120, 168]
   property string draftDataProvider: "openMeteo"
+  property string draftTemperatureUnit: "metric"
   property bool settingsDropdownOpen: false
   property var draftPickedLocation: null
   property bool geocodeLoading: false
@@ -74,6 +75,11 @@ Panel {
     { value: "metNorway", label: strings.t("settings.providerMetNorway") }
   ]
 
+  readonly property var temperatureUnitOptions: [
+    { value: "metric", label: strings.t("settings.unitsMetric") },
+    { value: "imperial", label: strings.t("settings.unitsImperial") }
+  ]
+
   function settingValue(name, fallback) {
     var value = settings ? settings[name] : undefined
     return value === undefined || value === null ? fallback : value
@@ -82,6 +88,7 @@ Panel {
   readonly property int forecastHours: Model.clampForecastHours(settingValue("forecastHours", 72), 72)
   readonly property int iconRefreshMinutes: Math.max(5, parseInt(settingValue("iconRefreshMinutes", 20), 10) || 20)
   readonly property string dataProvider: Model.normalizeDataProvider(settingValue("dataProvider", "openMeteo"))
+  readonly property string temperatureUnit: Model.normalizeTemperatureUnit(settingValue("temperatureUnit", "metric"))
   readonly property var barColors: Model.mergeBarColors(pluginState.barColors)
   readonly property var tempColors: Model.defaultTempColors()
 
@@ -207,6 +214,7 @@ Panel {
     draftPlace = Model.locationSelectorText(pluginState.manualLocation)
     draftHours = forecastHours
     draftDataProvider = dataProvider
+    draftTemperatureUnit = temperatureUnit
     draftPickedLocation = Model.locationHasCoordinates(pluginState.manualLocation) ? pluginState.manualLocation : null
     locationSuggestions = []
     suggestionIndex = 0
@@ -251,6 +259,7 @@ Panel {
     persistPluginState()
     writeSetting("forecastHours", Model.clampForecastHours(draftHours, 72))
     writeSetting("dataProvider", Model.normalizeDataProvider(draftDataProvider))
+    writeSetting("temperatureUnit", Model.normalizeTemperatureUnit(draftTemperatureUnit))
     settingsMessage = strings.t("settings.saved")
     showChart()
     refreshChart(true)
@@ -609,6 +618,7 @@ Panel {
         accent: root.contentAccent
         fontFamily: root.contentFontFamily
         visibleHours: root.forecastHours
+        temperatureUnit: root.temperatureUnit
         scrollToTodayToken: root.chartScrollToken
         chartLoading: root.chartLoading
         refreshTooltip: strings.t("action.refresh")
@@ -718,10 +728,22 @@ Panel {
         onChanged: function(v) { root.draftDataProvider = Model.normalizeDataProvider(v) }
       }
 
+      Dropdown {
+        id: unitsDropdown
+        width: parent.width
+        label: strings.t("settings.temperatureUnit")
+        value: root.draftTemperatureUnit
+        options: root.temperatureUnitOptions
+        foreground: root.contentForeground
+        accent: root.contentAccent
+        fontFamily: root.contentFontFamily
+        onChanged: function(v) { root.draftTemperatureUnit = Model.normalizeTemperatureUnit(v) }
+      }
+
       Binding {
         target: root
         property: "settingsDropdownOpen"
-        value: providerDropdown.popupOpen
+        value: providerDropdown.popupOpen || unitsDropdown.popupOpen
         when: root.view === "settings"
       }
 
