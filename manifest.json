@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "saulo.meteogram",
-  "name": "Weather bar",
-  "version": "2.5.0",
-  "author": "saulo",
+  "id": "lossau.weather-strip",
+  "name": "Weather Strip",
+  "version": "3.0.0",
+  "author": "lossau",
   "license": "MIT",
   "description": "Hourly weather strip with sky/precip and fixed-scale temperature bands.",
   "kinds": ["bar-widget"],
@@ -11,14 +11,13 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Weather bar",
-    "description": "Forecast strip with selectable data provider.",
+    "displayName": "Weather Strip",
+    "description": "Hourly weather strip with selectable forecast provider.",
     "category": "Info",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "forecastHours": 72,
-      "locationMode": "auto",
       "iconRefreshMinutes": 20,
       "dataProvider": "openMeteo"
     },
@@ -34,30 +33,22 @@
       {
         "key": "forecastHours",
         "type": "integer",
-        "label": "Forecast hours",
+        "label": "Visible days",
         "min": 24,
         "max": 168,
         "step": 1,
         "defaultValue": 72,
-        "description": "Hours shown in the panel viewport (scroll for the full forecast)."
-      },
-      {
-        "key": "locationMode",
-        "type": "enum",
-        "label": "Location",
-        "options": ["auto", "manual"],
-        "defaultValue": "auto",
-        "description": "Auto uses Omarchy weather location; manual uses the place set in the panel settings."
+        "description": "Days shown in the panel viewport (1d=24h; scroll for the full forecast)."
       },
       {
         "key": "iconRefreshMinutes",
         "type": "integer",
-        "label": "Bar icon refresh (minutes)",
+        "label": "Strip icon refresh (minutes)",
         "min": 5,
         "max": 120,
         "step": 5,
         "defaultValue": 20,
-        "description": "How often the bar weather icon refreshes."
+        "description": "How often the strip icon refreshes in the bar."
       }
     ]
   }

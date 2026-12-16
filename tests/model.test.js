@@ -23,11 +23,15 @@ test("defaultBarColors includes yellow clear", () => {
 })
 
 test("classifyTempBand uses fixed absolute thresholds", () => {
-  assert.equal(Model.classifyTempBand(8), "cold")
-  assert.equal(Model.classifyTempBand(12), "cool")
-  assert.equal(Model.classifyTempBand(20), "mild")
-  assert.equal(Model.classifyTempBand(24), "warm")
-  assert.equal(Model.classifyTempBand(31), "hot")
+  assert.equal(Model.classifyTempBand(-2), "freezing")
+  assert.equal(Model.classifyTempBand(1), "veryCold")
+  assert.equal(Model.classifyTempBand(6), "cold")
+  assert.equal(Model.classifyTempBand(10), "chilly")
+  assert.equal(Model.classifyTempBand(14), "cool")
+  assert.equal(Model.classifyTempBand(18), "mild")
+  assert.equal(Model.classifyTempBand(22), "warm")
+  assert.equal(Model.classifyTempBand(28), "hot")
+  assert.equal(Model.classifyTempBand(33), "scorching")
   assert.equal(Model.classifyTempBand(null), null)
 })
 
@@ -47,7 +51,7 @@ test("parseOpenMeteoHourlyChart adds temp bands for full hourly series", () => {
   assert.equal(chart.segments.length, 3)
   assert.equal(chart.segments[0].tempBand, "cool")
   assert.equal(chart.segments[1].tempBand, "mild")
-  assert.equal(chart.segments[2].tempBand, "warm")
+  assert.equal(chart.segments[2].tempBand, "hot")
   var range = Model.temperatureDisplayRange(chart.segments, 0, 2)
   assert.equal(range.displayTempMin, 14)
   assert.equal(range.displayTempMax, 27)
@@ -74,6 +78,24 @@ test("forecastCacheKey uses fetch max not visible hours", () => {
   assert.match(key, /\|384$/)
   var metKey = Model.forecastCacheKey("metNorway", -21, -46, 48)
   assert.match(metKey, /\|full$/)
+})
+
+test("locationSelectorText uses label for settings and name for chart", () => {
+  var loc = Model.normalizeManualLocation({
+    name: "Alfenas",
+    admin1: "Minas Gerais",
+    countryName: "Brazil",
+    latitude: -21.4,
+    longitude: -45.9,
+    country: "BR"
+  })
+  assert.equal(loc.name, "Alfenas")
+  assert.equal(Model.locationSelectorText(loc), "Alfenas, Minas Gerais, Brazil")
+  assert.equal(Model.formatGeocodePlaceLabel({
+    name: "Alfenas",
+    admin1: "Minas Gerais",
+    countryName: "Brazil"
+  }), "Alfenas, Minas Gerais, Brazil")
 })
 
 test("resolveLocation manual vs auto", () => {
@@ -115,7 +137,7 @@ test("parseMetNorwayHourlyChart builds segments", () => {
         {
           time: "2026-12-10T12:00:00Z",
           data: {
-            instant: { details: { air_temperature: 20 } },
+            instant: { details: { air_temperature: 17 } },
             next_1_hours: {
               summary: { symbol_code: "partlycloudy_day" },
               details: { precipitation_amount: 0 }
@@ -125,7 +147,7 @@ test("parseMetNorwayHourlyChart builds segments", () => {
         {
           time: "2026-12-10T13:00:00Z",
           data: {
-            instant: { details: { air_temperature: 21 } },
+            instant: { details: { air_temperature: 18 } },
             next_1_hours: {
               summary: { symbol_code: "rain" },
               details: { precipitation_amount: 2.8 }
@@ -139,16 +161,17 @@ test("parseMetNorwayHourlyChart builds segments", () => {
   assert.equal(chart.segments.length, 2)
   assert.equal(chart.segments[0].category, "partlyCloudy")
   assert.equal(chart.segments[1].category, "rain")
-  assert.equal(chart.segments[0].tempC, 20)
+  assert.equal(chart.segments[0].tempC, 17)
   assert.equal(chart.segments[0].tempBand, "mild")
-  assert.equal(chart.segments[1].tempC, 21)
-  assert.equal(chart.currentTempC, 20)
+  assert.equal(chart.segments[1].tempBand, "mild")
+  assert.equal(chart.segments[1].tempC, 18)
+  assert.equal(chart.currentTempC, 17)
 })
 
 test("forecastHttpRequest uses MET Norway user agent", () => {
   var req = Model.forecastHttpRequest("metNorway", -21, -46, 72)
   assert.match(req.url, /api\.met\.no/)
-  assert.match(req.userAgent, /saulo\.meteogram/)
+  assert.match(req.userAgent, /lossau\.weather-strip/)
 })
 
 test("openMeteo forecastHttpRequest asks for max hours", () => {

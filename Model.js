@@ -1,4 +1,7 @@
-// Open-Meteo weather bar for saulo.meteogram (no meteograms.com dependency).
+// Weather Strip (lossau.weather-strip): Open-Meteo / MET Norway hourly strip.
+
+var PLUGIN_ID = "lossau.weather-strip"
+var PLUGIN_REPO_URL = "https://github.com/lossau/weather-strip"
 
 var BAR_CATEGORIES = [
   "clear",
@@ -11,10 +14,20 @@ var BAR_CATEGORIES = [
 ]
 
 // Fixed absolute °C bands for the temperature strip (same band → same color).
-var TEMP_BANDS = ["cold", "cool", "mild", "warm", "hot"]
+var TEMP_BANDS = [
+  "freezing",
+  "veryCold",
+  "cold",
+  "chilly",
+  "cool",
+  "mild",
+  "warm",
+  "hot",
+  "scorching"
+]
 var OPEN_METEO_FETCH_HOURS_MAX = 384
 var MET_NORWAY_FETCH_TAG = "full"
-var CHART_STRIP_VERSION = 4
+var CHART_STRIP_VERSION = 7
 
 function countryCode(value) {
   var code = String(value || "").replace(/^\s+|\s+$/g, "").toUpperCase()
@@ -51,11 +64,9 @@ function effectiveLocation(configured, detected) {
 
 function resolveLocation(locationMode, weatherConfigured, geoDetected, manualState) {
   if (String(locationMode || "auto") === "manual") {
-    var manual = manualState || { name: "", latitude: null, longitude: null, country: "" }
-    var lat = parseFloat(String(manual.latitude))
-    var lon = parseFloat(String(manual.longitude))
-    if (!isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return manual
-    return { name: String(manual.name || ""), latitude: null, longitude: null, country: countryCode(manual.country) }
+    var manual = normalizeManualLocation(manualState)
+    if (locationHasCoordinates(manual)) return manual
+    return normalizeManualLocation({ name: manual.name, label: manual.label, country: manual.country })
   }
   return effectiveLocation(weatherConfigured, geoDetected)
 }
@@ -64,6 +75,59 @@ function locationHasCoordinates(state) {
   var lat = parseFloat(String(state && state.latitude))
   var lon = parseFloat(String(state && state.longitude))
   return !isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+}
+
+function trimPlacePart(value) {
+  return String(value || "").replace(/^\s+|\s+$/g, "")
+}
+
+function formatGeocodePlaceLabel(parts) {
+  var p = parts || {}
+  var out = []
+  var name = trimPlacePart(p.name)
+  if (name) out.push(name)
+  var admin1 = trimPlacePart(p.admin1)
+  if (admin1) out.push(admin1)
+  var country = trimPlacePart(p.countryName || p.country)
+  if (country && country.length > 2) out.push(country)
+  else {
+    var code = countryCode(p.country)
+    if (code) out.push(code)
+  }
+  return out.join(", ")
+}
+
+function locationSelectorText(place) {
+  var p = normalizeManualLocation(place)
+  return p.label || p.name || ""
+}
+
+function normalizeManualLocation(manual) {
+  var m = manual || {}
+  var name = trimPlacePart(m.name)
+  var admin1 = trimPlacePart(m.admin1)
+  var countryName = trimPlacePart(m.countryName)
+  var fromParts = formatGeocodePlaceLabel({
+    name: name,
+    admin1: admin1,
+    countryName: countryName,
+    country: m.country
+  })
+  var label = trimPlacePart(m.label)
+  if (admin1 || countryName) label = fromParts
+  else if (!label) label = name
+  var lat = parseFloat(String(m.latitude))
+  var lon = parseFloat(String(m.longitude))
+  var hasCoords = !isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+  return {
+    name: name,
+    label: label || name,
+    admin1: admin1,
+    countryName: countryName,
+    latitude: hasCoords ? lat : null,
+    longitude: hasCoords ? lon : null,
+    country: countryCode(m.country)
+  }
 }
 
 function parseGeocodingResults(raw) {
@@ -75,9 +139,15 @@ function parseGeocodingResults(raw) {
     for (var i = 0; i < results.length; i++) {
       var r = results[i]
       if (!r || !r.name || r.latitude === undefined || r.longitude === undefined) continue
-      var region = [r.admin1, r.country].filter(function(part) { return !!part }).join(", ")
+      var admin1 = r.admin1 ? String(r.admin1) : ""
+      var countryName = r.country ? String(r.country) : ""
+      var region = [admin1, countryName].filter(function(part) { return !!part }).join(", ")
+      var name = String(r.name)
       out.push({
-        name: String(r.name),
+        name: name,
+        admin1: admin1,
+        countryName: countryName,
+        label: formatGeocodePlaceLabel({ name: name, admin1: admin1, countryName: countryName, country: r.country_code }),
         description: region,
         latitude: r.latitude,
         longitude: r.longitude,
@@ -91,25 +161,25 @@ function parseGeocodingResults(raw) {
 }
 
 function locationCommit(text, suggestions, selectedIndex) {
-  var name = String(text || "").replace(/^\s+|\s+$/g, "")
-  if (name === "") return { name: "", latitude: null, longitude: null, country: "" }
+  var typed = trimPlacePart(text)
+  if (typed === "") return normalizeManualLocation({ name: "", label: "" })
   var choices = suggestions || []
   var index = Math.max(0, Math.min(parseInt(selectedIndex, 10) || 0, choices.length - 1))
   var suggestion = choices[index]
-  if (suggestion) return suggestion
-  return { name: name, latitude: null, longitude: null, country: "" }
+  if (suggestion) return normalizeManualLocation(suggestion)
+  return normalizeManualLocation({ name: typed, label: typed })
 }
 
 function parsePluginState(raw) {
   var defaults = {
-    manualLocation: { name: "", latitude: null, longitude: null, country: "" },
+    manualLocation: normalizeManualLocation({}),
     barColors: null
   }
   try {
     var data = JSON.parse(String(raw || "{}"))
     if (!data || typeof data !== "object") return defaults
     return {
-      manualLocation: parseLocationFile(JSON.stringify(data.manualLocation || {})),
+      manualLocation: normalizeManualLocation(data.manualLocation),
       barColors: data.barColors && typeof data.barColors === "object" ? data.barColors : null
     }
   } catch (e) {
@@ -119,12 +189,16 @@ function parsePluginState(raw) {
 
 function serializePluginState(state) {
   var s = state || {}
+  var manual = normalizeManualLocation(s.manualLocation)
   return JSON.stringify({
     manualLocation: {
-      name: String((s.manualLocation && s.manualLocation.name) || ""),
-      latitude: s.manualLocation && s.manualLocation.latitude !== undefined ? s.manualLocation.latitude : null,
-      longitude: s.manualLocation && s.manualLocation.longitude !== undefined ? s.manualLocation.longitude : null,
-      country: countryCode(s.manualLocation && s.manualLocation.country)
+      name: manual.name,
+      label: manual.label,
+      admin1: manual.admin1,
+      countryName: manual.countryName,
+      latitude: manual.latitude,
+      longitude: manual.longitude,
+      country: manual.country
     },
     barColors: s.barColors && typeof s.barColors === "object" ? s.barColors : null
   })
@@ -148,13 +222,13 @@ function fetchCacheKeySuffix(provider) {
 
 function defaultBarColors() {
   return {
-    clear: "#E8C84A",
-    partlyCloudy: "#E6E6E6",
-    cloudy: "#9E9E9E",
-    scatteredRain: "#7EC8E3",
-    rain: "#2E86C1",
-    scatteredSnow: "#D7BDE2",
-    snow: "#8E44AD"
+    clear: "#D7BD55",
+    partlyCloudy: "#D0D0CE",
+    cloudy: "#919191",
+    scatteredRain: "#77B8CF",
+    rain: "#387EAD",
+    scatteredSnow: "#C7B0D0",
+    snow: "#8751A0"
   }
 }
 
@@ -171,13 +245,85 @@ function mergeBarColors(overrides) {
 
 function defaultTempColors() {
   return {
-    cold: "#4A90D9",
-    cool: "#6BB5C9",
-    mild: "#8FBC6B",
-    warm: "#E8A838",
-    hot: "#D64541",
+    freezing: "#2F3C86",
+    veryCold: "#5D409A",
+    cold: "#2D81C7",
+    chilly: "#38B3C3",
+    cool: "#1A8374",
+    mild: "#76A44C",
+    warm: "#DEAF39",
+    hot: "#DA7819",
+    scorching: "#B33939",
     unknown: "#6B7280"
   }
+}
+
+// Sample patterns for Help screen strip preview (not live forecast data).
+var HELP_STRIP_COLUMN_COUNT = 24
+var HELP_STRIP_DAY_GAPS = [6, 12, 18]
+var HELP_DEMO_WEATHER_PATTERN = [
+  "clear",
+  "clear",
+  "clear",
+  "partlyCloudy",
+  "partlyCloudy",
+  "cloudy",
+  "cloudy",
+  "scatteredRain",
+  "rain",
+  "rain",
+  "scatteredRain",
+  "partlyCloudy",
+  "clear",
+  "clear",
+  "cloudy",
+  "scatteredRain",
+  "rain",
+  "cloudy",
+  "partlyCloudy",
+  "clear",
+  "scatteredSnow",
+  "snow",
+  "cloudy",
+  "clear"
+]
+var HELP_DEMO_TEMP_PATTERN = [
+  "freezing",
+  "veryCold",
+  "cold",
+  "chilly",
+  "cool",
+  "mild",
+  "warm",
+  "hot",
+  "scorching",
+  "hot",
+  "warm",
+  "mild",
+  "cool",
+  "chilly",
+  "cold",
+  "veryCold",
+  "mild",
+  "warm",
+  "hot",
+  "warm",
+  "mild",
+  "cool",
+  "chilly",
+  "cold"
+]
+
+function helpDemoWeatherPattern() {
+  return HELP_DEMO_WEATHER_PATTERN
+}
+
+function helpDemoTempPattern() {
+  return HELP_DEMO_TEMP_PATTERN
+}
+
+function helpStripDayGaps() {
+  return HELP_STRIP_DAY_GAPS
 }
 
 function mergeTempColors(overrides) {
@@ -203,11 +349,15 @@ function parseTempCelsius(value) {
 function classifyTempBand(tempC) {
   var t = parseTempCelsius(tempC)
   if (t === null) return null
-  if (t < 12) return "cold"
-  if (t < 18) return "cool"
-  if (t < 24) return "mild"
-  if (t < 30) return "warm"
-  return "hot"
+  if (t < 0) return "freezing"
+  if (t < 4) return "veryCold"
+  if (t < 8) return "cold"
+  if (t < 12) return "chilly"
+  if (t < 16) return "cool"
+  if (t < 20) return "mild"
+  if (t < 24) return "warm"
+  if (t < 30) return "hot"
+  return "scorching"
 }
 
 function temperatureDisplayRange(segments, startIndex, endIndex) {
@@ -311,7 +461,7 @@ function classifyBarCategory(weatherCode, precipitation, snowfall, precipProb) {
 var DATA_PROVIDERS = ["openMeteo", "openMeteoMetno", "metNorway"]
 
 var OPEN_METEO_USER_AGENT = "omarchy-shell (+https://github.com/omacom/omarchy)"
-var MET_NORWAY_USER_AGENT = "saulo.meteogram/2.1 (+https://github.com/omacom/omarchy)"
+var MET_NORWAY_USER_AGENT = PLUGIN_ID + "/3.0 (+" + PLUGIN_REPO_URL + ")"
 
 function normalizeDataProvider(value) {
   var raw = String(value || "").replace(/^\s+|\s+$/g, "")
@@ -670,8 +820,16 @@ function forecastCacheKey(provider, latitude, longitude, forecastHours) {
     + fetchCacheKeySuffix(provider)
 }
 
+function pluginStateFilePath(home) {
+  return String(home || "") + "/.local/state/omarchy/plugins/" + PLUGIN_ID + ".json"
+}
+
+function legacyPluginStateFilePath(home) {
+  return String(home || "") + "/.local/state/omarchy/plugins/saulo.meteogram.json"
+}
+
 function forecastCacheDir(home) {
-  return String(home || "") + "/.cache/omarchy/saulo.meteogram"
+  return String(home || "") + "/.cache/omarchy/" + PLUGIN_ID
 }
 
 function forecastCacheFilePath(home) {
@@ -730,9 +888,16 @@ if (typeof module !== "undefined") {
     locationHasCoordinates: locationHasCoordinates,
     parseGeocodingResults: parseGeocodingResults,
     locationCommit: locationCommit,
+    locationSelectorText: locationSelectorText,
+    formatGeocodePlaceLabel: formatGeocodePlaceLabel,
+    normalizeManualLocation: normalizeManualLocation,
     parsePluginState: parsePluginState,
     serializePluginState: serializePluginState,
     clampForecastHours: clampForecastHours,
+    PLUGIN_ID: PLUGIN_ID,
+    PLUGIN_REPO_URL: PLUGIN_REPO_URL,
+    pluginStateFilePath: pluginStateFilePath,
+    legacyPluginStateFilePath: legacyPluginStateFilePath,
     OPEN_METEO_FETCH_HOURS_MAX: OPEN_METEO_FETCH_HOURS_MAX,
     fetchHoursForProvider: fetchHoursForProvider,
     segmentLocalDayKey: segmentLocalDayKey,
@@ -740,6 +905,13 @@ if (typeof module !== "undefined") {
     localTodayKey: localTodayKey,
     BAR_CATEGORIES: BAR_CATEGORIES,
     TEMP_BANDS: TEMP_BANDS,
+    HELP_STRIP_COLUMN_COUNT: HELP_STRIP_COLUMN_COUNT,
+    HELP_STRIP_DAY_GAPS: HELP_STRIP_DAY_GAPS,
+    HELP_DEMO_WEATHER_PATTERN: HELP_DEMO_WEATHER_PATTERN,
+    HELP_DEMO_TEMP_PATTERN: HELP_DEMO_TEMP_PATTERN,
+    helpDemoWeatherPattern: helpDemoWeatherPattern,
+    helpDemoTempPattern: helpDemoTempPattern,
+    helpStripDayGaps: helpStripDayGaps,
     defaultBarColors: defaultBarColors,
     mergeBarColors: mergeBarColors,
     defaultTempColors: defaultTempColors,

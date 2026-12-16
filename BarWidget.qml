@@ -6,7 +6,7 @@ import "Model.js" as Model
 
 BarWidget {
   id: root
-  moduleName: "saulo.meteogram"
+  moduleName: "lossau.weather-strip"
 
   function injectPanel() {
     var target = panelLoader.item

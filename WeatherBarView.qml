@@ -20,11 +20,13 @@ Item {
   property bool chartLoading: false
   property bool showPanelActions: true
   property string refreshTooltip: ""
+  property string helpTooltip: ""
   property string settingsTooltip: ""
   property int visibleHours: 72
   property int scrollToTodayToken: 0
 
   signal refreshClicked()
+  signal helpClicked()
   signal settingsClicked()
 
   readonly property var segments: chart && chart.segments ? chart.segments : []
@@ -177,11 +179,42 @@ Item {
       + Style.space(4)
 
     readonly property real inset: Style.space(4)
+    readonly property real headerGap: Style.space(8)
+
+    Row {
+      id: currentWeatherRow
+      spacing: Style.space(4)
+      layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+      anchors.left: parent.left
+      anchors.leftMargin: headerRow.inset
+      anchors.verticalCenter: parent.verticalCenter
+
+      Text {
+        visible: chart && chart.currentTempC !== null && chart.currentTempC !== undefined
+        textFormat: Text.PlainText
+        anchors.verticalCenter: parent.verticalCenter
+        text: "🌡️ " + Commons.I18n.formatNumber(chart ? chart.currentTempC : "") + "°C"
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.barIcon
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.subtitle
+      }
+    }
 
     Text {
       id: placeLabel
-      anchors.left: parent.left
-      anchors.leftMargin: headerRow.inset
+      anchors.left: currentWeatherRow.right
+      anchors.leftMargin: headerRow.headerGap
+      anchors.right: actionsRow.left
+      anchors.rightMargin: headerRow.headerGap
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: "📍 " + (chart && chart.locationName ? chart.locationName : "")
@@ -189,7 +222,6 @@ Item {
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
       elide: Text.ElideRight
-      width: Math.max(0, headerRow.width - actionsRow.width - headerRow.inset * 2 - Style.space(8))
     }
 
     Row {
@@ -241,30 +273,21 @@ Item {
 
       PanelActionButton {
         visible: root.showPanelActions
+        iconText: "?"
+        tooltipText: root.helpTooltip
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.body
+        onClicked: root.helpClicked()
+      }
+
+      PanelActionButton {
+        visible: root.showPanelActions
         iconText: "󰒓"
         tooltipText: root.settingsTooltip
         foreground: root.foreground
         fontFamily: root.fontFamily
         onClicked: root.settingsClicked()
-      }
-
-      Text {
-        visible: chart && chart.currentTempC !== null && chart.currentTempC !== undefined
-        textFormat: Text.PlainText
-        anchors.verticalCenter: parent.verticalCenter
-        text: "🌡️ " + Commons.I18n.formatNumber(chart ? chart.currentTempC : "") + "°C"
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.body
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        anchors.verticalCenter: parent.verticalCenter
-        text: root.barIcon
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.subtitle
       }
     }
   }

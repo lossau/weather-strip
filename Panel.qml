@@ -10,8 +10,8 @@ import "Model.js" as Model
 
 Panel {
   id: root
-  moduleName: "saulo.meteogram"
-  ipcTarget: "saulo.meteogram"
+  moduleName: "lossau.weather-strip"
+  ipcTarget: "lossau.weather-strip"
   manageIpc: false
 
   property var anchorItem: null
@@ -20,7 +20,8 @@ Panel {
 
   readonly property var barIdentity: hostWidget || root
   readonly property string openMeteoUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
-  readonly property string statePath: (Quickshell.env("HOME") || "") + "/.local/state/omarchy/plugins/saulo.meteogram.json"
+  readonly property string statePath: Model.pluginStateFilePath(Quickshell.env("HOME") || "")
+  readonly property string legacyStatePath: Model.legacyPluginStateFilePath(Quickshell.env("HOME") || "")
   readonly property string forecastCachePath: Model.forecastCacheFilePath(Quickshell.env("HOME") || "")
 
   readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
@@ -31,9 +32,7 @@ Panel {
 
   property string view: "chart"
   property var pluginState: Model.parsePluginState("")
-  property var configuredWeatherState: ({ name: "", latitude: null, longitude: null, country: "" })
-  property var detectedGeoState: ({ name: "", latitude: null, longitude: null, country: "" })
-  property bool detectingGeo: false
+  property bool pluginStateFromPrimary: false
   property var dailyForecastReport: null
   property string barIcon: ""
   property var hourlyChart: null
@@ -54,7 +53,6 @@ Panel {
   property int draftHours: 72
   property int chartScrollToken: 0
   readonly property var visibleHourPresets: [24, 48, 72, 120, 168]
-  property string draftLocationMode: "auto"
   property string draftDataProvider: "openMeteo"
   property bool settingsDropdownOpen: false
   property var draftPickedLocation: null
@@ -62,8 +60,6 @@ Panel {
   property bool geocodeQuerySettled: false
   property var placeTypeaheadItem: null
   property bool placeTypeaheadActive: false
-
-  readonly property int panelContentHeightCap: root.view === "settings" ? Style.space(500) : Style.space(360)
 
   readonly property string placeEmptyText: {
     if (!geocodeQuerySettled || geocodeLoading || locationSuggestions.length > 0) return ""
@@ -83,7 +79,6 @@ Panel {
     return value === undefined || value === null ? fallback : value
   }
 
-  readonly property string locationMode: String(settingValue("locationMode", "auto"))
   readonly property int forecastHours: Model.clampForecastHours(settingValue("forecastHours", 72), 72)
   readonly property int iconRefreshMinutes: Math.max(5, parseInt(settingValue("iconRefreshMinutes", 20), 10) || 20)
   readonly property string dataProvider: Model.normalizeDataProvider(settingValue("dataProvider", "openMeteo"))
@@ -91,9 +86,9 @@ Panel {
   readonly property var tempColors: Model.defaultTempColors()
 
   readonly property var locationState: Model.resolveLocation(
-    locationMode,
-    configuredWeatherState,
-    detectedGeoState,
+    "manual",
+    null,
+    null,
     pluginState.manualLocation
   )
 
@@ -102,7 +97,6 @@ Panel {
   function open() {
     openedFromHotkey = false
     root.controller.show()
-    weatherFile.reload()
     stateFile.reload()
     forecastCacheFile.reload()
     refreshChart(false)
@@ -203,10 +197,15 @@ Panel {
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
+  function showHelp() {
+    view = "help"
+    settingsDropdownOpen = false
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
   function showSettings() {
-    draftPlace = pluginState.manualLocation && pluginState.manualLocation.name ? pluginState.manualLocation.name : ""
+    draftPlace = Model.locationSelectorText(pluginState.manualLocation)
     draftHours = forecastHours
-    draftLocationMode = locationMode
     draftDataProvider = dataProvider
     draftPickedLocation = Model.locationHasCoordinates(pluginState.manualLocation) ? pluginState.manualLocation : null
     locationSuggestions = []
@@ -219,7 +218,6 @@ Panel {
     placeTypeaheadItem = null
     view = "settings"
     Qt.callLater(function() {
-      panelFlick.contentY = 0
       keyCatcher.forceActiveFocus()
       if (placeTypeaheadItem && placeTypeaheadItem.syncFieldText) placeTypeaheadItem.syncFieldText()
     })
@@ -245,16 +243,13 @@ Panel {
 
   function applySettingsDraft() {
     var next = Model.parsePluginState(Model.serializePluginState(pluginState))
-    if (draftLocationMode === "manual") {
-      if (draftPickedLocation && Model.locationHasCoordinates(draftPickedLocation))
-        next.manualLocation = draftPickedLocation
-      else
-        next.manualLocation = Model.locationCommit(draftPlace, locationSuggestions, suggestionIndex)
-    }
+    if (draftPickedLocation && Model.locationHasCoordinates(draftPickedLocation))
+      next.manualLocation = draftPickedLocation
+    else
+      next.manualLocation = Model.locationCommit(draftPlace, locationSuggestions, suggestionIndex)
     pluginState = next
     persistPluginState()
     writeSetting("forecastHours", Model.clampForecastHours(draftHours, 72))
-    writeSetting("locationMode", draftLocationMode === "manual" ? "manual" : "auto")
     writeSetting("dataProvider", Model.normalizeDataProvider(draftDataProvider))
     settingsMessage = strings.t("settings.saved")
     showChart()
@@ -284,13 +279,8 @@ Panel {
 
   function pickPlaceSuggestion(suggestion) {
     if (!suggestion) return
-    draftPickedLocation = {
-      name: String(suggestion.name || ""),
-      latitude: suggestion.latitude,
-      longitude: suggestion.longitude,
-      country: suggestion.country || ""
-    }
-    draftPlace = draftPickedLocation.name
+    draftPickedLocation = Model.normalizeManualLocation(suggestion)
+    draftPlace = Model.locationSelectorText(draftPickedLocation)
     locationSuggestions = []
     suggestionIndex = 0
     geocodeQuerySettled = true
@@ -332,23 +322,13 @@ Panel {
     geocodeProc.running = true
   }
 
-  function detectGeo() {
-    if (locationMode !== "auto") return
-    if (geoProc.running) return
-    detectingGeo = true
-    geoProc.running = true
-  }
-
   function forecastCurlCommand(latitude, longitude, hours) {
     var req = Model.forecastHttpRequest(dataProvider, latitude, longitude, hours)
     return ["curl", "-fsS", "--max-time", "12", "-A", req.userAgent, req.url]
   }
 
   function refreshBarIcon() {
-    if (!hasCoordinates) {
-      if (locationMode === "auto" && Model.isAutoLocation(configuredWeatherState)) detectGeo()
-      return
-    }
+    if (!hasCoordinates) return
     iconProc.command = forecastCurlCommand(locationState.latitude, locationState.longitude, 1)
     iconProc.running = true
   }
@@ -362,7 +342,6 @@ Panel {
       chartNetworkPending = false
       chartLoading = false
       chartErrorKey = "chart.noLocation"
-      if (locationMode === "auto" && Model.isAutoLocation(configuredWeatherState)) detectGeo()
       return
     }
     var key = forecastCacheKeyNow()
@@ -388,9 +367,31 @@ Panel {
     path: root.statePath
     watchChanges: true
     printErrors: false
-    onLoaded: root.pluginState = Model.parsePluginState(text())
-    onLoadFailed: root.pluginState = Model.parsePluginState("")
+    onLoaded: {
+      root.pluginStateFromPrimary = true
+      root.pluginState = Model.parsePluginState(text())
+    }
+    onLoadFailed: {
+      root.pluginStateFromPrimary = false
+      legacyStateFile.reload()
+    }
     onFileChanged: reload()
+  }
+
+  FileView {
+    id: legacyStateFile
+    path: root.legacyStatePath
+    watchChanges: false
+    printErrors: false
+    onLoaded: {
+      if (root.pluginStateFromPrimary)
+        return
+      root.pluginState = Model.parsePluginState(text())
+    }
+    onLoadFailed: {
+      if (!root.pluginStateFromPrimary)
+        root.pluginState = Model.parsePluginState("")
+    }
   }
 
   FileView {
@@ -408,16 +409,6 @@ Panel {
     onLoadFailed: function() {}
   }
 
-  FileView {
-    id: weatherFile
-    path: Quickshell.env("HOME") + "/.local/state/omarchy/settings/weather.json"
-    watchChanges: true
-    printErrors: false
-    onLoaded: root.configuredWeatherState = Model.parseLocationFile(text())
-    onLoadFailed: root.configuredWeatherState = Model.parseLocationFile("")
-    onFileChanged: reload()
-  }
-
   Timer {
     id: geocodeDebounce
     interval: 350
@@ -433,26 +424,10 @@ Panel {
     onTriggered: root.refreshBarIcon()
   }
 
-  onLocationModeChanged: if (locationMode === "auto") detectGeo()
   onForecastHoursChanged: if (root.opened) refreshChart(false)
   onDataProviderChanged: if (root.opened) {
     refreshChart(false)
     refreshBarIcon()
-  }
-
-  Process {
-    id: geoProc
-    command: ["curl", "-fsS", "--max-time", "6", "https://geo.omarchy.org/"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.detectedGeoState = Model.parseLocationFile(text)
-        root.detectingGeo = false
-        root.refreshBarIcon()
-        if (root.opened) root.refreshChart(false)
-      }
-    }
-    onExited: function(code) { if (code !== 0) root.detectingGeo = false }
   }
 
   Process {
@@ -550,14 +525,17 @@ Panel {
     centerOnBar: false
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(680))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, root.panelContentHeightCap)
+    contentHeight: panel.fittedContentHeight(
+      panelFlick.contentHeight,
+      (root.view === "help" || root.view === "settings") ? Style.space(560) : undefined
+    )
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
       blocked: root.settingsDropdownOpen || root.placeTypeaheadActive
       onCloseRequested: {
-        if (root.view === "settings") root.showChart()
+        if (root.view === "settings" || root.view === "help") root.showChart()
         else root.close()
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -565,31 +543,33 @@ Panel {
         if (root.view !== "chart") return
         if (t === "r" || t === "R") root.refreshChart(true)
         else if (t === "s" || t === "S") root.showSettings()
+        else if (t === "?" || t === "h" || t === "H") root.showHelp()
       }
 
       Flickable {
         id: panelFlick
         anchors.fill: parent
-        readonly property int edgeInset: Math.max(Style.normalBorderWidth, Style.space(2))
         contentWidth: width
-        contentHeight: column.implicitHeight + edgeInset * 2
+        contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
-        interactive: contentHeight > height && !root.placeTypeaheadActive
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        interactive: contentHeight > height + 1
+
+        ScrollBar.vertical: ScrollBar {
+          policy: panelFlick.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+        }
 
         Column {
           id: column
-          x: panelFlick.edgeInset
-          width: panelFlick.width - panelFlick.edgeInset * 2
+          width: panelFlick.width
           spacing: Style.space(10)
 
           Text {
             width: parent.width
-            visible: root.view === "settings"
+            visible: root.view === "settings" || root.view === "help"
             textFormat: Text.PlainText
-            text: strings.t("settings.title")
+            text: root.view === "help" ? strings.t("help.title") : strings.t("settings.title")
             color: root.contentForeground
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.subtitle
@@ -597,10 +577,15 @@ Panel {
           }
 
           Loader {
+            id: bodyLoader
             width: parent.width
-            sourceComponent: root.view === "settings" ? settingsView : chartView
+            height: item ? item.implicitHeight : 0
+            sourceComponent: root.view === "settings"
+              ? settingsView
+              : (root.view === "help" ? helpView : chartView)
             onLoaded: {
-              if (root.view === "settings") panelFlick.contentY = 0
+              if (item && item.width !== width)
+                item.width = width
             }
           }
         }
@@ -627,8 +612,10 @@ Panel {
         scrollToTodayToken: root.chartScrollToken
         chartLoading: root.chartLoading
         refreshTooltip: strings.t("action.refresh")
+        helpTooltip: strings.t("action.help")
         settingsTooltip: strings.t("action.settings")
         onRefreshClicked: root.refreshChart(true)
+        onHelpClicked: root.showHelp()
         onSettingsClicked: root.showSettings()
       }
 
@@ -664,70 +651,9 @@ Panel {
       width: parent.width
       spacing: Style.space(10)
 
-      Dropdown {
-        id: providerDropdown
-        width: parent.width
-        label: strings.t("settings.dataProvider")
-        value: root.draftDataProvider
-        options: root.dataProviderOptions
-        foreground: root.contentForeground
-        accent: root.contentAccent
-        fontFamily: root.contentFontFamily
-        onChanged: function(v) { root.draftDataProvider = Model.normalizeDataProvider(v) }
-      }
-
-      Binding {
-        target: root
-        property: "settingsDropdownOpen"
-        value: providerDropdown.popupOpen
-        when: root.view === "settings"
-      }
-
-      NumberField {
-        width: parent.width
-        label: strings.t("settings.hours")
-        from: 24
-        to: 168
-        stepSize: 1
-        value: root.draftHours
-        foreground: root.contentForeground
-        accent: root.contentAccent
-        fontFamily: root.contentFontFamily
-        onModified: function(v) { root.draftHours = v }
-      }
-
-      Row {
-        width: parent.width
-        spacing: Style.space(6)
-        Repeater {
-          model: root.visibleHourPresets
-          delegate: Button {
-            required property int modelData
-            text: String(modelData / 24) + "d"
-            selected: root.draftHours === modelData
-            onClicked: root.draftHours = modelData
-          }
-        }
-      }
-
-      Row {
-        spacing: Style.space(8)
-        Button {
-          text: strings.t("settings.locationAuto")
-          selected: root.draftLocationMode !== "manual"
-          onClicked: root.draftLocationMode = "auto"
-        }
-        Button {
-          text: strings.t("settings.locationManual")
-          selected: root.draftLocationMode === "manual"
-          onClicked: root.draftLocationMode = "manual"
-        }
-      }
-
       PlaceTypeahead {
         id: placeTypeahead
         width: parent.width
-        visible: root.draftLocationMode === "manual"
         label: strings.t("settings.placeName")
         placeholderText: strings.t("settings.placeSearchHint")
         text: root.draftPlace
@@ -752,8 +678,51 @@ Panel {
       Binding {
         target: root
         property: "placeTypeaheadActive"
-        value: placeTypeahead.visible && placeTypeahead.pickerActive
-        when: root.view === "settings" && placeTypeahead.visible
+        value: placeTypeahead.pickerActive
+        when: root.view === "settings"
+      }
+
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        text: strings.t("settings.visibleDays")
+        color: Qt.darker(root.contentForeground, 1.4)
+        font.family: root.contentFontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+        layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+        Repeater {
+          model: root.visibleHourPresets
+          delegate: Button {
+            required property int modelData
+            text: String(modelData / 24) + "d"
+            selected: root.draftHours === modelData
+            onClicked: root.draftHours = modelData
+          }
+        }
+      }
+
+      Dropdown {
+        id: providerDropdown
+        width: parent.width
+        label: strings.t("settings.dataProvider")
+        value: root.draftDataProvider
+        options: root.dataProviderOptions
+        foreground: root.contentForeground
+        accent: root.contentAccent
+        fontFamily: root.contentFontFamily
+        onChanged: function(v) { root.draftDataProvider = Model.normalizeDataProvider(v) }
+      }
+
+      Binding {
+        target: root
+        property: "settingsDropdownOpen"
+        value: providerDropdown.popupOpen
+        when: root.view === "settings"
       }
 
       Row {
@@ -779,6 +748,19 @@ Panel {
         font.family: root.contentFontFamily
         font.pixelSize: Style.font.bodySmall
       }
+    }
+  }
+
+  Component {
+    id: helpView
+    HelpView {
+      width: parent.width
+      foreground: root.contentForeground
+      accent: root.contentAccent
+      fontFamily: root.contentFontFamily
+      barColors: root.barColors
+      tempColors: root.tempColors
+      onBackClicked: root.showChart()
     }
   }
 }

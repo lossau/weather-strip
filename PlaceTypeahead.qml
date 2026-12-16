@@ -3,6 +3,7 @@ import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Model.js" as Model
 
 Item {
   id: root
@@ -30,7 +31,10 @@ Item {
   function blurInput() { field.focus = false }
 
   function syncFieldText() {
-    if (field.text !== root.text) field.text = root.text
+    if (field.text === root.text) return
+    _programmaticFieldSync = true
+    field.text = root.text
+    _programmaticFieldSync = false
   }
 
   readonly property bool showDropdown: field.activeFocus
@@ -39,9 +43,23 @@ Item {
   readonly property bool popupOpen: showDropdown
       && (loading || suggestions.length > 0 || emptyText !== "")
 
+  property bool _programmaticFieldSync: false
+
   implicitWidth: Style.spacing.searchableDropdownWidth
   implicitHeight: fieldBlock.height
   width: parent ? parent.width : implicitWidth
+
+  function applySuggestion(item) {
+    if (!item) return
+    var display = Model.locationSelectorText(item)
+    _programmaticFieldSync = true
+    root.text = display
+    field.text = display
+    _programmaticFieldSync = false
+    suggestionPopup.close()
+    field.focus = false
+    root.suggestionPicked(item)
+  }
 
   onTextChanged: syncFieldText()
   onPopupOpenChanged: {
@@ -73,7 +91,7 @@ Item {
       font.family: root.fontFamily
       onTextChanged: {
         root.text = text
-        root.textEdited(text)
+        if (!root._programmaticFieldSync) root.textEdited(text)
       }
 
       Keys.onPressed: function(event) {
@@ -92,7 +110,10 @@ Item {
             event.accepted = true
           }
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-          if (root.suggestions.length > 0) root.commitSelection()
+          if (root.suggestions.length > 0) {
+            var idx = Math.max(0, Math.min(root.selectedIndex, root.suggestions.length - 1))
+            root.applySuggestion(root.suggestions[idx])
+          }
           event.accepted = true
         }
       }
@@ -212,7 +233,7 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onEntered: root.highlightIndex(index)
-            onClicked: root.suggestionPicked(modelData)
+            onClicked: root.applySuggestion(modelData)
           }
         }
       }
