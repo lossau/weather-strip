@@ -461,7 +461,7 @@ function classifyBarCategory(weatherCode, precipitation, snowfall, precipProb) {
 var DATA_PROVIDERS = ["openMeteo", "openMeteoMetno", "metNorway"]
 
 var OPEN_METEO_USER_AGENT = "omarchy-shell (+https://github.com/omacom/omarchy)"
-var MET_NORWAY_USER_AGENT = PLUGIN_ID + "/3.0 (+" + PLUGIN_REPO_URL + ")"
+var MET_NORWAY_USER_AGENT = PLUGIN_ID + "/1.0 (+" + PLUGIN_REPO_URL + ")"
 
 function normalizeDataProvider(value) {
   var raw = String(value || "").replace(/^\s+|\s+$/g, "")
