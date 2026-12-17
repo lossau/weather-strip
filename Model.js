@@ -655,6 +655,28 @@ function buildHourTicks(segments, stepHours) {
   return ticks
 }
 
+function formatSegmentClock(timeIso) {
+  var t = String(timeIso || "")
+  if (t.length < 16) return ""
+  return t.slice(11, 16)
+}
+
+function formatSegmentDayLine(timeIso, localeName) {
+  var day = String(timeIso || "").slice(0, 10)
+  if (!day) return ""
+  var d = new Date(day + "T12:00:00")
+  if (isNaN(d.getTime())) return day
+  try {
+    if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+      var loc = String(localeName || "en").replace("_", "-")
+      var weekday = new Intl.DateTimeFormat(loc, { weekday: "short" }).format(d)
+      var rest = new Intl.DateTimeFormat(loc, { month: "short", day: "numeric" }).format(d)
+      return weekday + ", " + rest
+    }
+  } catch (e) {}
+  return formatDayShort(day, localeName) + ", " + day.slice(5).replace("-", "/")
+}
+
 function formatDayShort(dayIso, localeName) {
   var d = new Date(String(dayIso || "") + "T12:00:00")
   if (isNaN(d.getTime())) return ""
@@ -969,6 +991,8 @@ if (typeof module !== "undefined") {
     buildDayMarkers: buildDayMarkers,
     buildHourTicks: buildHourTicks,
     formatDayShort: formatDayShort,
+    formatSegmentClock: formatSegmentClock,
+    formatSegmentDayLine: formatSegmentDayLine,
     openMeteoCurrentCondition: openMeteoCurrentCondition,
     currentIcon: currentIcon,
     iconForOpenMeteoCode: iconForOpenMeteoCode,

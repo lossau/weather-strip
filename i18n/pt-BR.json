@@ -3,6 +3,7 @@
   "chart.loading": "Carregando previsão…",
   "chart.refreshing": "Atualizando previsão…",
   "chart.error": "Não foi possível carregar a previsão.",
+  "chart.hover.noTemp": "Sem temperatura",
   "chart.noLocation": "Defina a cidade em Configurações para carregar a previsão.",
   "chart.attribution.metNorway": "Dados de previsão do MET Norway (api.met.no)",
   "action.refresh": "Atualizar",

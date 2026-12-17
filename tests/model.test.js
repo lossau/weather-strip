@@ -18,6 +18,13 @@ test("classifyBarCategory maps clear and rain", () => {
   assert.equal(Model.classifyBarCategory(71, 0, 0.2, 0), "scatteredSnow")
 })
 
+test("formatSegmentClock and formatSegmentDayLine parse hourly time", () => {
+  assert.equal(Model.formatSegmentClock("2024-06-15T14:00"), "14:00")
+  assert.equal(Model.formatSegmentClock(""), "")
+  var dayLine = Model.formatSegmentDayLine("2024-06-15T14:00", "en")
+  assert.match(dayLine, /Jun|Jun\.|15/)
+})
+
 test("temperature unit helpers convert and normalize", () => {
   assert.equal(Model.normalizeTemperatureUnit("imperial"), "imperial")
   assert.equal(Model.normalizeTemperatureUnit("metric"), "metric")

@@ -25,6 +25,10 @@ Item {
   property int visibleHours: 72
   property string temperatureUnit: "metric"
   property int scrollToTodayToken: 0
+  property int hoverSegmentIndex: -1
+  property real hoverContentX: 0
+  property bool stripHoverActive: false
+  property var tr: function(key) { return String(key || "") }
 
   signal refreshClicked()
   signal helpClicked()
@@ -35,6 +39,10 @@ Item {
   readonly property string barIcon: chart && chart.current
     ? Model.currentIcon(chart.current, "\uE33D")
     : "\uE33D"
+
+  readonly property var hoverSegment: root.hoverSegmentIndex >= 0 && root.hoverSegmentIndex < segmentCount
+    ? segments[root.hoverSegmentIndex]
+    : null
 
   readonly property int safeVisibleHours: Math.max(1, visibleHours)
   readonly property real dayGapWidth: 2
@@ -117,6 +125,36 @@ Item {
 
   function segmentCenterX(segmentIndex) {
     return segmentX(segmentIndex) + hourWidth / 2
+  }
+
+  function segmentIndexAtContentX(x) {
+    if (segmentCount <= 0 || hourWidth <= 0) return -1
+    for (var i = 0; i < segmentCount; i++) {
+      var sx = segmentX(i)
+      if (x >= sx && x < sx + hourWidth) return i
+    }
+    if (x < 0 || x > segmentX(segmentCount - 1) + hourWidth) return -1
+    var nearest = 0
+    var best = Infinity
+    for (var j = 0; j < segmentCount; j++) {
+      var dist = Math.abs(x - segmentCenterX(j))
+      if (dist < best) {
+        best = dist
+        nearest = j
+      }
+    }
+    return nearest
+  }
+
+  function weatherCategoryLabel(category) {
+    var key = String(category || "cloudy")
+    return root.tr("help.weather." + key)
+  }
+
+  function hoverTemperatureLabel(segment) {
+    if (!segment || segment.tempC === null || segment.tempC === undefined)
+      return root.tr("chart.hover.noTemp")
+    return formatTemperatureLabel(segment.tempC)
   }
 
   function firstVisibleSegmentIndex() {
@@ -240,11 +278,85 @@ Item {
   Item {
     id: headerRow
     width: parent.width
-    height: Math.max(headerMain.heroFontSize, Style.font.bodySmall, refreshBtn.implicitHeight)
+    height: Math.max(Style.font.heading, Style.font.bodySmall, actionsRow.implicitHeight)
       + Style.space(4)
 
     readonly property real inset: Style.space(4)
     readonly property real headerGap: Style.space(8)
+    readonly property bool showHeaderHover: root.stripHoverActive
+      && root.hoverSegmentIndex >= 0
+      && root.hoverSegment !== null
+    readonly property real headerHoverMaxWidth: Math.max(
+      Style.space(72),
+      width - inset * 2 - actionsRow.width - headerGap * 3
+    )
+
+    Row {
+      id: actionsRow
+      spacing: Style.space(4)
+      layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+      anchors.right: parent.right
+      anchors.rightMargin: headerRow.inset
+      anchors.verticalCenter: parent.verticalCenter
+
+      Item {
+        visible: root.showPanelActions
+        implicitWidth: refreshBtn.implicitWidth
+        implicitHeight: refreshBtn.implicitHeight
+
+        PanelActionButton {
+          id: refreshBtn
+          anchors.fill: parent
+          iconText: ""
+          tooltipText: root.refreshTooltip
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          enabled: !root.chartLoading
+          onClicked: root.refreshClicked()
+        }
+
+        Text {
+          id: refreshGlyph
+          textFormat: Text.PlainText
+          x: Math.round((parent.width - width) / 2)
+          y: Math.round((parent.height - height) / 2)
+          text: "󰑐"
+          color: refreshBtn.enabled
+            ? root.foreground
+            : Qt.darker(root.foreground, 2.0)
+          font.family: refreshBtn.fontFamily
+          font.pixelSize: refreshBtn.fontSize
+
+          RotationAnimator on rotation {
+            running: root.chartLoading && !Style.reduceMotion
+            from: 0
+            to: 360
+            duration: Style.duration(800)
+            loops: Animation.Infinite
+            onRunningChanged: if (!running) refreshGlyph.rotation = 0
+          }
+        }
+      }
+
+      PanelActionButton {
+        visible: root.showPanelActions
+        iconText: "?"
+        tooltipText: root.helpTooltip
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.body
+        onClicked: root.helpClicked()
+      }
+
+      PanelActionButton {
+        visible: root.showPanelActions
+        iconText: "󰒓"
+        tooltipText: root.settingsTooltip
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        onClicked: root.settingsClicked()
+      }
+    }
 
     Item {
       id: headerMain
@@ -348,70 +460,45 @@ Item {
       }
     }
 
-    Row {
-      id: actionsRow
-      spacing: Style.space(4)
-      layoutDirection: Commons.I18n.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
-      anchors.right: parent.right
-      anchors.rightMargin: headerRow.inset
+    Column {
+      id: headerHoverDetails
+      visible: headerRow.showHeaderHover
+      spacing: Style.space(1)
+      width: headerRow.headerHoverMaxWidth
+      anchors.horizontalCenter: parent.horizontalCenter
       anchors.verticalCenter: parent.verticalCenter
+      z: 1
 
-      Item {
-        visible: root.showPanelActions
-        implicitWidth: refreshBtn.implicitWidth
-        implicitHeight: refreshBtn.implicitHeight
-
-        PanelActionButton {
-          id: refreshBtn
-          anchors.fill: parent
-          iconText: ""
-          tooltipText: root.refreshTooltip
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          enabled: !root.chartLoading
-          onClicked: root.refreshClicked()
-        }
-
-        Text {
-          id: refreshGlyph
-          textFormat: Text.PlainText
-          x: Math.round((parent.width - width) / 2)
-          y: Math.round((parent.height - height) / 2)
-          text: "󰑐"
-          color: refreshBtn.enabled
-            ? root.foreground
-            : Qt.darker(root.foreground, 2.0)
-          font.family: refreshBtn.fontFamily
-          font.pixelSize: refreshBtn.fontSize
-
-          RotationAnimator on rotation {
-            running: root.chartLoading && !Style.reduceMotion
-            from: 0
-            to: 360
-            duration: Style.duration(800)
-            loops: Animation.Infinite
-            onRunningChanged: if (!running) refreshGlyph.rotation = 0
-          }
-        }
+      Text {
+        id: headerHoverWhen
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: root.hoverSegment
+          ? Model.formatSegmentDayLine(root.hoverSegment.time, Commons.I18n.formatLocale)
+            + " · "
+            + Model.formatSegmentClock(root.hoverSegment.time)
+          : ""
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        font.bold: true
       }
 
-      PanelActionButton {
-        visible: root.showPanelActions
-        iconText: "?"
-        tooltipText: root.helpTooltip
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        fontSize: Style.font.body
-        onClicked: root.helpClicked()
-      }
-
-      PanelActionButton {
-        visible: root.showPanelActions
-        iconText: "󰒓"
-        tooltipText: root.settingsTooltip
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        onClicked: root.settingsClicked()
+      Text {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: root.hoverSegment
+          ? root.weatherCategoryLabel(root.hoverSegment.category)
+            + " · "
+            + root.hoverTemperatureLabel(root.hoverSegment)
+          : ""
+        color: headerMain.placeMuted
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
       }
     }
   }
@@ -617,6 +704,60 @@ Item {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
+          }
+        }
+
+        Rectangle {
+          id: stripHoverColumn
+          z: 30
+          visible: root.stripHoverActive && root.hoverSegmentIndex >= 0 && root.hourWidth > 0
+          y: dayRow.y
+          height: hourRow.y + hourRow.height - dayRow.y
+          width: root.hourWidth
+          x: root.hoverSegmentIndex >= 0
+            ? root.segmentX(root.hoverSegmentIndex)
+            : 0
+          color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.1)
+          border.width: 0
+        }
+
+        Rectangle {
+          id: stripHoverLine
+          z: 31
+          visible: root.stripHoverActive && root.hoverSegmentIndex >= 0
+          y: dayRow.y
+          height: hourRow.y + hourRow.height - dayRow.y
+          width: Math.max(1, root.stripBorderWidth)
+          x: root.hoverContentX - width / 2
+          color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.9)
+        }
+
+        MouseArea {
+          id: stripHoverArea
+          z: 50
+          anchors.top: dayRow.top
+          anchors.bottom: hourRow.bottom
+          width: stripContent.width
+          hoverEnabled: true
+          acceptedButtons: Qt.NoButton
+          cursorShape: containsMouse && root.segmentCount > 0 ? Qt.CrossCursor : Qt.ArrowCursor
+
+          onContainsMouseChanged: root.stripHoverActive = containsMouse
+          onExited: {
+            root.hoverSegmentIndex = -1
+            root.stripHoverActive = false
+          }
+
+          onPositionChanged: function(mouse) {
+            if (!containsMouse || root.segmentCount <= 0) return
+            root.hoverContentX = mouse.x
+            root.hoverSegmentIndex = root.segmentIndexAtContentX(mouse.x)
+          }
+
+          onEntered: {
+            if (root.segmentCount <= 0) return
+            root.hoverContentX = stripHoverArea.mouseX
+            root.hoverSegmentIndex = root.segmentIndexAtContentX(stripHoverArea.mouseX)
           }
         }
       }

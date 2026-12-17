@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "lossau.weather-strip",
   "name": "Weather Strip",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "author": "lossau",
   "license": "MIT",
   "description": "Hourly weather strip with sky/precip and fixed-scale temperature bands.",

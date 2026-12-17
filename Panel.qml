@@ -611,6 +611,7 @@ Panel {
       WeatherBarView {
         width: parent.width
         visible: root.hourlyChart && !root.chartFailed
+        tr: function(key) { return strings.t(key) }
         chart: root.hourlyChart
         colors: root.barColors
         tempColors: root.tempColors
